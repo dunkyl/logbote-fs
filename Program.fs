@@ -4,55 +4,194 @@ open System
 open Discord
 open Discord.WebSocket
 
+open Log
+
+type HelpPermLevel = 
+| Mods
+| Anyone
+
+type ConfigSchema = Map<uint64, {|
+    name: string
+    can_netban: bool
+    staff_roles: int64 array
+    joinlog: Features.Joinlog.JoinlogConfig
+|}>
+
 task {
-    printfn "Logbote (F♯ Edition)"
+    let col = [fg_8b 220; fg_8b 148; fg_8b 80; fg_8b 111; fg_8b 141; fg_8b 177; fg_8b 213; fg.lt.wt]
+    printfn $".. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .."
+    printfn $": {col[0]} ▐▙ {col[1]}      {col[2]}      {col[3]}▗▖   {col[4]}     {col[5]}     {col[6]}        {col[7]}         {col[8]}              {fg.rst}:"
+    printfn $": {col[0]} ▐█ {col[1]} ▟███▙{col[2]} ▗██▙█{col[3]}▐█   {col[4]}▗▄▄▄▖{col[5]}     {col[6]} ▟█▀█▙  {col[7]}  ▗█████▛{col[8]}   ▗▖   ▟     {fg.rst}:"
+    printfn $": {col[0]}  █▍{col[1]} █▌ ▐█{col[2]} █▛ ▐█{col[3]}▐█   {col[4]}█▛▀▜█{col[5]}  ▗█ {col[6]} █▙▄▟▛  {col[7]}  ██     {col[8]} ▗▄▟▙▟▛▜▛▀▀   {fg.rst}:"
+    printfn $": {col[0]}  █▍{col[1]} ▜███▛{col[2]} ▜████{col[3]}▐█▟██{col[4]}█▙▄▟█{col[5]}▟████▛{col[6]}█▌     {col[7]}  ██▅▅▅  {col[8]}  ▐█   █▘     {fg.rst}:"
+    printfn $": {col[0]} ▐█▁▁▁▁▟▙{col[1]}{col[2]}▗▄▁  ▐▊{col[3]}▐█▌ ▐█{col[4]}▀▀▀ {col[5]} ▗█▘  {col[6]}▜███▛  {col[7]}  ▐█     {col[8]}▄▄█▙▄█▀█▀▀    {fg.rst}:"
+    printfn $": {col[0]} ▟██████▘{col[1]}{col[2]}▝▜████▘{col[3]}▟████▛{col[4]}    {col[5]} ▝███▘{col[6]}       {col[7]}  ▐▛     {col[8]}  ▛   ▝▘      {fg.rst}:"
+    printfn $":. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .:"
 
-    let config = DiscordSocketConfig(
+    let features: Feature.IGuildFeature list = [
+        Features.Joinlog.joinlog
+    ]
+
+    let help_data = [
+        for feature in features do {|
+            name = feature.name
+            desc = feature.desc
+            commands = [
+                for cmd in feature.commands do {|
+                    name = cmd.info.name
+                    desc = cmd.info.description
+                    perms = match cmd.info.default_required_guild_permissions with
+                            | Some GuildPermission.BanMembers -> Mods
+                            | Some x -> failwith $"todo cmd perm interpretation of {x}"
+                            | None -> Anyone
+                    args = cmd.info.options
+                |}
+            ]
+        |}
+    ]
+    let help_data_json = FSharp.Json.Json.serialize help_data
+    let old_help_data_json = try_read_file "help.json" |? ""
+    if help_data_json <> old_help_data_json then
+        log Lgbt "New help written"
+        IO.File.WriteAllText("help.json", help_data_json)
+
+    let schema = Toml.schema_for typeof<ConfigSchema>
+    schema.Add("$schema", "https://json-schema.org/draft/2020-12/schema")
+    schema.Add("x-tombi-toml-version", "v1.0.0")
+    schema.Add("title", "config")
+    let schema_json = JsonSerializer.Serialize(schema, JsonSerializerOptions(WriteIndented = true, IndentSize = 4))
+    let old_schema_json = try_read_file "config-schema.json" |? ""
+    if schema_json <> old_schema_json then
+        log Lgbt "New schema written"
+        IO.File.WriteAllText("config-schema.json", schema_json)
+
+    use client = new DiscordSocketClient(DiscordSocketConfig(
         GatewayIntents = (
-            GatewayIntents.None
+            features >>= _.required_intents |> fold (|||) GatewayIntents.None
             ||| GatewayIntents.Guilds
+            ||| GatewayIntents.MessageContent
+            ||| GatewayIntents.DirectMessages
         )
+    ))
+    
+    let config_toml: Tomlyn.Model.TomlTable = Tomlyn.TomlSerializer.Deserialize(IO.File.ReadAllText "config.toml")
+
+    let config: Bot.BotConfig = Toml.from_toml_obj config_toml 
+    
+    let bot = Logbote.LGBT(client, features, config)
+
+    let already_setup_guilds = System.Collections.Generic.HashSet()
+
+    // Gateway/system events
+    client.add_Log (fun msg -> 
+        let str = $"{msg.Source}: {msg.Message}"
+        if not (isNull msg.Exception) then
+            log_ Errr $"{str} ({msg.Severity})\n{msg.Exception}"
+        else if msg.Severity <> LogSeverity.Info then
+            log_ Info $"{str} ({msg.Severity})"
+        else
+            log_ Info str
     )
-
-    use client = new DiscordSocketClient(config)
-
-    let bot = Logbote.LGBT client
-
-    bot.add_feature Features.Joinlog.joinlog
-
-    client.add_Log
-        (fun msg -> task { printfn $"Log: {msg}" })
-
-    do! client.LoginAsync(TokenType.Bot, IO.File.ReadAllText "./auth/token.txt")
-    do! client.StartAsync()
-
-    printfn "Started"
-
-    use iid_available = new System.Threading.SemaphoreSlim(0, 1)
-
+    
     client.add_GuildAvailable
-        (fun guild -> task {
-            if guild.Id = 399353570442346507UL then
-                iid_available.Release() |> ignore
-            printfn $"Available: {guild}"
+        (fun guild ->
+            if config.ContainsKey guild.Id then
+                let guild_cfg = config[guild.Id]
+                log Lgbt $"{fg.gn}[+] Guild:{fg.rst} {guild_cfg.name}" // \nand configured:\n{guild_cfg}
+                if already_setup_guilds.Add guild.Id then
+                    // TODO: bot.setup_guild?
+                    task {
+                        for feature in features do
+                            let guild_table = config_toml[$"{guild.Id}"] :?> Tomlyn.Model.TomlTable
+                            if guild_table.ContainsKey (feature.name.ToLowerInvariant()) then
+                                let feat_cfg =
+                                    guild_table[feature.name.ToLowerInvariant()]
+                                    |> Toml.from_toml_obj_ty feature.config_type
+                                log_nest 1 Feat $"{fg.gn}Feature configured:{fg.rst} {feature.name}" // :\n{feat_cfg}
+                                do! bot.add_feature_inst feature guild feat_cfg
+                    }
+                else
+                    Task.CompletedTask
+            else
+                log Lgbt $"{fg.gn}Guild available:{fg.rst} {guild}\n{fg.lt.yl}(NOT CONFIGURED!){fg.rst}"
+                Task.CompletedTask
+            )
+    client.add_GuildUnavailable
+        (fun guild -> log_ Evnt $"{fg.rd}@.@ Guild unavailable:{fg.rst} {guild}")
+    client.add_Connected
+        (fun () -> log_ Lgbt $"{fg.gn}^_^ Connected!{fg.rst}")
+    client.add_Disconnected
+        (fun exn -> 
+            match exn with
+            | :? System.Net.WebSockets.WebSocketException ->
+                log_ Errr $"{fg.rd}>_< Disconnected:{fg.rst}"
+            | :? Discord.WebSocket.GatewayReconnectException ->
+                log_ Evnt $":o Nice reconnect..."
+            | _ ->
+                log_ Errr $"{fg.rd}>_< Disconnected:{fg.rst}\n{exn}")
+    client.add_Ready
+        (fun () -> log_ Lgbt $"{fg.gn}\o/ Ready!{fg.rst}")
+
+
+    // message events
+    client.add_MessageReceived
+        (fun message ->
+            match message.Channel with
+            | :? SocketDMChannel ->
+                log_ Evnt $"Got DM:\n{message.Author}\n{message.Content}"
+            | :? SocketTextChannel as c ->
+                bot.handle_event (Wrap.Events.ChannelTextMessage (c, message))
+            | _ ->
+                failwith $"TODO messag from channel type: {message.Channel}"
+            
+        )
+
+    // guild events
+    client.add_UserJoined
+        (fun user ->
+            log Evnt $"[+] Member: {user}"
+            bot.handle_event (Wrap.Events.Join user)
+        )
+    client.add_GuildMemberUpdated
+        (fun old_user user -> task {
+            if old_user.HasValue then
+                if old_user.Value.Username <> user.Username then
+                    log Evnt $"Username change: {user}"
+                    do! bot.handle_event (Wrap.Events.UsernameChange (user, old_user.Value.Username))
         })
 
 
+    // app events
+    client.add_ApplicationCommandCreated
+        (fun cmd -> log_ Evnt $"{fg.gn}Command created:{fg.rst} /{cmd.Name}")
+    client.add_ApplicationCommandUpdated
+        (fun cmd -> log_ Evnt $"{fg.gn}Command updated:{fg.rst} /{cmd.Name}")
+    client.add_ApplicationCommandUpdated
+        (fun cmd -> log_ Evnt $"{fg.rd}Command deleted:{fg.rst} /{cmd.Name}")
+    client.add_SlashCommandExecuted
+        (fun cmd_inv -> task {
+            log Cmnd $"{fg.gn}Command:{fg.rst} /{cmd_inv.CommandName}"
+            do! bot.handle_command cmd_inv
+        })
+    client.add_AutocompleteExecuted
+        (fun autocomplete ->
+            log Cmnd $"{fg.lt.cn}Autocomplete:{fg.rst} {autocomplete}"
+            Task.CompletedTask
+            )
+    client.add_ModalSubmitted
+        (fun modal ->
+            log Cmnd $"{fg.gn}Modal:{fg.rst} {modal}"
+            Task.CompletedTask
+            )
+    client.add_ButtonExecuted
+        (fun btn ->
+            log Cmnd $"{fg.gn}Button:{fg.rst} {btn}"
+            Task.CompletedTask
+            )
+        
+    do! client.LoginAsync(TokenType.Bot, (IO.File.ReadAllLines "./auth/token.txt")[0])
+    do! client.StartAsync()
 
-    do! iid_available.WaitAsync()
-
-    let iid = client.GetGuild 399353570442346507UL
-
-    let! role = iid.CreateRoleAsync (
-        "the role for adding pluralkit",
-        permissions = GuildPermissions(
-            manageGuild = true
-        )
-    )
-
-    printfn $"New role: {role}"
-
-    do! Task.Delay 500
+    do! Task.Delay -1
 }
 |> _.Wait()
-

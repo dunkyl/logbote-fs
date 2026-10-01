@@ -77,3 +77,51 @@ let inline fold<
 let split2 (p: string) (s: string) =
     let xs = s.Split(p, 2)
     xs[0], xs[1]
+
+type _Take1st =
+    static member inline Take1st (x: _ seq) = x |> Seq.head 
+    static member inline Take1st ((x, _)) = x
+    static member inline Take1st ((x, _, _)) = x
+    static member inline Take1st ((x, _, _, _)) = x
+let inline take_first<
+    'x, ^xs when (^xs or _Take1st): (static member Take1st: ^xs -> 'x)
+    > xs =
+    ((^xs or _Take1st): (static member Take1st: ^xs -> 'x) xs)
+
+type _Skip1st =
+    static member inline Skip1st (x: _ seq) = x |> Seq.skip 1 
+    static member inline Skip1st ((_, x, y)) = (x, y)
+    static member inline Skip1st ((_, x, y, z)) = (x, y, z)
+    static member inline Skip1st ((_, x, y, z, w)) = (x, y, z, w)
+let inline skip_first<
+    'x, ^xs when (^xs or _Skip1st): (static member Skip1st: ^xs -> 'x)
+    > xs =
+    ((^xs or _Skip1st): (static member Skip1st: _ -> _) xs)
+
+type _Take2nd =
+    static member inline Take2nd (x: _ seq) = x |> Seq.skip 1 |> Seq.head 
+    static member inline Take2nd ((_, x)) = x
+    static member inline Take2nd ((_, x, _)) = x
+    static member inline Take2nd ((_, x, _, _)) = x
+let inline take_second<
+    'x, ^xs when (^xs or _Take2nd): (static member Take2nd: ^xs -> 'x)
+    > xs =
+    ((^xs or _Take2nd): (static member Take2nd: _ -> _) xs)
+    
+let inline take2 xs = xs |> Seq.pairwise |> Seq.head
+
+let mutable_map (xs: (('k * 'v) seq)) = 
+    System.Collections.Generic.Dictionary(xs >>= System.Collections.Generic.KeyValuePair)
+
+
+[<AutoOpen>]
+module IO =
+    let try_read_file path =
+        if System.IO.File.Exists path then
+            Some (System.IO.File.ReadAllText path)
+        else
+            None
+
+module ActivePatterns =
+    // bind another variable in a pattern, such as to match two cases with different numbers of fields
+    let (|AndLet|) value input = (value, input)

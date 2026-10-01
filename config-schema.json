@@ -1,0 +1,46 @@
+{
+    "type": "object",
+    "patternProperties": {
+        "^(0x)?[0-9]\u002B$": {
+            "type": "object",
+            "properties": {
+                "can_netban": {
+                    "type": "boolean"
+                },
+                "joinlog": {
+                    "type": "object",
+                    "properties": {
+                        "join_channel": {
+                            "type": "number"
+                        },
+                        "message_channel": {
+                            "type": "number"
+                        }
+                    },
+                    "required": [
+                        "join_channel",
+                        "message_channel"
+                    ]
+                },
+                "name": {
+                    "type": "string"
+                },
+                "staff_roles": {
+                    "type": "array",
+                    "items": {
+                        "type": "number"
+                    }
+                }
+            },
+            "required": [
+                "can_netban",
+                "joinlog",
+                "name",
+                "staff_roles"
+            ]
+        }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "x-tombi-toml-version": "v1.0.0",
+    "title": "config"
+}

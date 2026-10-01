@@ -1,0 +1,23 @@
+[
+  {
+    "commands": [
+      {
+        "args": [
+          {
+            "name": "user",
+            "desc": "User to fetch warnings and info for",
+            "required": true,
+            "is_first": false,
+            "is_autocompletable": false,
+            "kind": "User"
+          }
+        ],
+        "desc": "List the warnings, bans, and other info for a user",
+        "name": "fetch",
+        "perms": "Anyone"
+      }
+    ],
+    "desc": "Reports for user joins, leaves, and updates",
+    "name": "Joinlog"
+  }
+]

@@ -8,22 +8,24 @@
 
     <ItemGroup>
         <Compile Include="lib/mml.fs" />
+        <Compile Include="lib/toml.fs" />
+        <Compile Include="lib/wrap/events.fs" />
+        <Compile Include="lib/wrap/apps.fs" />
+        <Compile Include="lib/log.fs" />
         <Compile Include="lib/formats.fs" />
-        <Compile Include="lib/events.fs" />
         <Compile Include="lib/bot.fs" />
-        <Compile Include="lib/event_hook.fs" />
-        <Compile Include="lib/command.fs" />
         <Compile Include="lib/feature.fs" />
         <Compile Include="lib/logbote.fs" />
-        <Compile Include="services/warnings.fs" />
-        <Compile Include="features/quote.fs" />
-        <Compile Include="features/warnings.fs" />
         <Compile Include="features/joinlog.fs" />
+        <Compile Include="features/snailtime.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
 
     <ItemGroup>
       <PackageReference Include="Discord.Net" Version="3.20.1" />
+      <PackageReference Include="FSharp.Json" Version="0.4.1" />
+      <PackageReference Include="Npgsql" Version="10.0.3" />
+      <PackageReference Include="Tomlyn" Version="2.10.1" />
     </ItemGroup>
 
 </Project>
