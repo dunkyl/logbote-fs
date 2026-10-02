@@ -77,8 +77,18 @@ task {
     let config_toml: Tomlyn.Model.TomlTable = Tomlyn.TomlSerializer.Deserialize(IO.File.ReadAllText "config.toml")
 
     let config: Bot.BotConfig = Toml.from_toml_obj config_toml 
-    
-    let bot = Logbote.LGBT(client, features, config, (IO.File.ReadAllLines "./auth/db.txt")[0])
+
+
+    let db_conn = (IO.File.ReadAllLines "./auth/db.txt")[0]
+    try 
+        use _ = new Npgsql.NpgsqlConnection(db_conn)
+        ()
+    with
+    | :? Npgsql.NpgsqlException as e ->
+        // possible: psql is starting up after server restart (just wait and continue)
+        log Errr $"Database poke fail:\n{e}"
+        do! Task.Delay (TimeSpan.FromSeconds 15.)
+    let bot = Logbote.LGBT(client, features, config, db_conn)
 
     let already_setup_guilds = System.Collections.Generic.HashSet()
 
