@@ -14,12 +14,12 @@ open Log
 open Feature
 
 // wraps Bote, manages its interactions with features
-type LGBT(client: DiscordSocketClient, features: IGuildFeature list, config) =
+type LGBT(client: DiscordSocketClient, features: IGuildFeature list, config, connectionString: string) =
     do
         let x = 1
         ()
 
-    member val bote = Bote(client, config)
+    member val bote = Bote(client, config, connectionString)
 
     // member val features = ResizeArray()
     // member val unfiltered_handlers: (obj -> unit) ResizeArray = ResizeArray()

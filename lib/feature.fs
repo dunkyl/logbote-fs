@@ -9,7 +9,6 @@ open Discord.WebSocket
 
 open Bot
 
-
 type GuildEventContext<'config> = {
     // guild: SocketGuild
     cfg: 'config
@@ -17,15 +16,15 @@ type GuildEventContext<'config> = {
     bot: Bote
 } with
     member this.send_channel channel text: Task = this.bot.send channel text
-        
 
 type GuildCmdContext<'config> = {
-    // guild: SocketGuild
+    guild: SocketGuild
     // cfg: 'config
     // guild_cfg: GuildConfig
-    // bot: Bote
+    bot: Bote
     invocation: SocketSlashCommand
 }
+
 
 type NormalizedArgsHandler<'c, 'r> = (GuildEventContext<'c> -> obj -> 'r)
 type NormalizedHandler<'c> = NormalizedArgsHandler<'c, Task>
@@ -144,7 +143,7 @@ type GuildCommandBuilder<'c> (name, desc) =
         { cmd with
             info.options = [state.arg.into_cmd_option()]
             handler = (fun bote guild cfg invocation -> 
-                let ctx = { invocation = invocation }
+                let ctx = { invocation = invocation; bot = bote; guild = guild }
                 let arg = state.arg.from_cmd_inv invocation
                 state.handler ctx arg
             )
@@ -155,6 +154,9 @@ module Arg =
     
 let (!/) name desc = GuildCommandBuilder<_>(name, desc)
 
+let cmd1 name desc (arg: Wrap.Apps.Slash.ITypedCommandOption<'a>) fn =
+    let builder = GuildCommandBuilder<_>(name, desc)
+    builder.Combine(arg, fn)
 
 type GuildFeatureBuilderState<'config> = {
     required_intents: GatewayIntents

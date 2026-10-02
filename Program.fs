@@ -78,7 +78,7 @@ task {
 
     let config: Bot.BotConfig = Toml.from_toml_obj config_toml 
     
-    let bot = Logbote.LGBT(client, features, config)
+    let bot = Logbote.LGBT(client, features, config, (IO.File.ReadAllLines "./auth/db.txt")[0])
 
     let already_setup_guilds = System.Collections.Generic.HashSet()
 
