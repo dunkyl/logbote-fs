@@ -10,7 +10,7 @@ type GuildConfig = {
     name: string
     can_netban: bool
     staff_roles: int64 array
-    warning_expiration_days: int option
+    warning_expiration_days: int64 option
 }
 
 type BotConfig = Map<uint64, GuildConfig>
@@ -38,8 +38,7 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
         else None
     member this.try_guild_cfg (guild: SocketGuild): GuildConfig option =
         this.try_guild_cfg (guild.Id)
-    // member this.try_guild_cfg (guild: SocketGuild): GuildConfig option = failwith "todo"
-    // member this.service<'t>(): 't = failwith "todo"
+
     member this.get_channel (id: uint64): SocketTextChannel = client.GetChannel id :?> _
     member this.get_guild (id: uint64): SocketGuild = client.GetGuild id
 
@@ -47,7 +46,7 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
     
     member this.get_warnings (user: SocketUser): Task<DbWarning array> = task {
         use query = db.CreateCommand "SELECT * FROM warnings WHERE user = ($1) ORDER BY time"
-        let _ = query.Parameters.AddWithValue user.Id
+        let _ = query.Parameters.AddWithValue (int64 user.Id)
         let! reader = query.ExecuteReaderAsync()
         let result = ResizeArray ()
         while! reader.ReadAsync() do 
@@ -168,7 +167,7 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
             let is_expired date =
                 match cfg.warning_expiration_days with
                 | Some days ->
-                    date > DateTime.Now - TimeSpan.FromDays days
+                    date > DateTime.Now - TimeSpan.FromDays (int days)
                 | None -> false
             is_expired warn.time
 

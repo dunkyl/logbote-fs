@@ -16,17 +16,22 @@ open Feature
 // wraps Bote, manages its interactions with features
 type LGBT(client: DiscordSocketClient, features: IGuildFeature list, config, connectionString: string) =
     do
-        let x = 1
         ()
 
     member val bote = Bote(client, config, connectionString)
 
-    // member val features = ResizeArray()
-    // member val unfiltered_handlers: (obj -> unit) ResizeArray = ResizeArray()
-    // member val type_handlers = Dictionary<Type, (obj -> unit) ResizeArray>()
+    member this.setup_guild guild (feats_config: Tomlyn.Model.TomlTable) = task {
+        for feature in features do
+            if feats_config.ContainsKey (feature.name.ToLowerInvariant()) then
+                let feat_cfg =
+                    feats_config[feature.name.ToLowerInvariant()]
+                    |> Toml.from_toml_obj_ty feature.config_type
+                log_nest 1 Feat $"{fg.gn}Feature configured:{fg.rst} {feature.name}" // :\n{feat_cfg}
+                do! this.add_feature_inst feature guild feat_cfg
+    }
+
     member val guild_handlers = Dictionary<uint64, (obj -> Task) ResizeArray>()
     member val commands = ResizeArray()
-    // member val commands_by_guild = Dictionary<uint64, Feature.GuildCommand ResizeArray>()
     member val command_handlers_by_guild_by_name = Dictionary<uint64, Dictionary<string, (SocketSlashCommand -> Task)>>()
 
     member this.add_feature_inst (feature: IGuildFeature) (guild: SocketGuild) (cfg: obj) =
@@ -81,24 +86,6 @@ type LGBT(client: DiscordSocketClient, features: IGuildFeature list, config, con
             log_nest 2 Cmnd $"Done"
         }
 
-    // member val feature_instances = Dictionary<uint64, Feature.GuildFeature> []
-
-    // member this.add_feature (feature: Feature.GuildFeature) =
-        // let feature = feature this.bote
-        // this.features.Add feature
-        // for handler in feature.event_handlers do
-        //     Log.log Log.Feat $"Handler: {handler.event_type}"
-        //     this.add_event_handler handler.event_type handler.handler
-        // for command in feature.commands do
-        //     Log.log Log.Feat $"Command: {command.name}"
-
-    // member this.add_event_handler (handler: obj -> unit) =
-    //     this.unfiltered_handlers.Add handler 
-        
-    // member this.add_type_event_handler (ty: Type) (handler: obj -> unit) =
-    //     if not (this.type_handlers.ContainsKey ty) then
-    //         this.type_handlers.Add(ty, ResizeArray())
-    //     this.type_handlers[ty].Add handler 
     member this.add_guild_handler guild_id handler =
         if not (this.guild_handlers.ContainsKey guild_id) then
             this.guild_handlers.Add(guild_id, ResizeArray())
@@ -108,12 +95,6 @@ type LGBT(client: DiscordSocketClient, features: IGuildFeature list, config, con
         if not (this.command_handlers_by_guild_by_name.ContainsKey guild_id) then
             this.command_handlers_by_guild_by_name.Add(guild_id, Dictionary())
         this.command_handlers_by_guild_by_name[guild_id].Add(name, handler)
-        
-    // member this.add_slash_command (cmd: Slash.Command) =
-    //     this.commands.Add cmd
-
-    // member this.ensure_slash_up_to_date () =
-    //     failwith "todo"
 
     member this.handle_event (event: obj) =
         match event with

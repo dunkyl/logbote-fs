@@ -30,6 +30,9 @@
                     "items": {
                         "type": "number"
                     }
+                },
+                "warning_expiration_days": {
+                    "type": "number"
                 }
             },
             "required": [

@@ -15,10 +15,11 @@ type ConfigSchema = Map<uint64, {|
     can_netban: bool
     staff_roles: int64 array
     joinlog: Features.Joinlog.JoinlogConfig
+    warning_expiration_days: int64 option
 |}>
 
 task {
-    let col = [fg_8b 220; fg_8b 148; fg_8b 80; fg_8b 111; fg_8b 141; fg_8b 177; fg_8b 213; fg.lt.wt]
+    let col = [fg_8b 220; fg_8b 148; fg_8b 80; fg_8b 111; fg_8b 141; fg_8b 177; fg_8b 213; fg.bl; fg.lt.wt]
     printfn $".. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .."
     printfn $": {col[0]} ▐▙ {col[1]}      {col[2]}      {col[3]}▗▖   {col[4]}     {col[5]}     {col[6]}        {col[7]}         {col[8]}              {fg.rst}:"
     printfn $": {col[0]} ▐█ {col[1]} ▟███▙{col[2]} ▗██▙█{col[3]}▐█   {col[4]}▗▄▄▄▖{col[5]}     {col[6]} ▟█▀█▙  {col[7]}  ▗█████▛{col[8]}   ▗▖   ▟     {fg.rst}:"
@@ -106,20 +107,9 @@ task {
     client.add_GuildAvailable
         (fun guild ->
             if config.ContainsKey guild.Id then
-                let guild_cfg = config[guild.Id]
-                log Lgbt $"{fg.gn}[+] Guild:{fg.rst} {guild_cfg.name}" // \nand configured:\n{guild_cfg}
+                log Lgbt $"{fg.gn}[+] Guild:{fg.rst} {bot.bote.nice_guild_name guild}"
                 if already_setup_guilds.Add guild.Id then
-                    // TODO: bot.setup_guild?
-                    task {
-                        for feature in features do
-                            let guild_table = config_toml[$"{guild.Id}"] :?> Tomlyn.Model.TomlTable
-                            if guild_table.ContainsKey (feature.name.ToLowerInvariant()) then
-                                let feat_cfg =
-                                    guild_table[feature.name.ToLowerInvariant()]
-                                    |> Toml.from_toml_obj_ty feature.config_type
-                                log_nest 1 Feat $"{fg.gn}Feature configured:{fg.rst} {feature.name}" // :\n{feat_cfg}
-                                do! bot.add_feature_inst feature guild feat_cfg
-                    }
+                    bot.setup_guild guild (config_toml[$"{guild.Id}"] :?> Tomlyn.Model.TomlTable)
                 else
                     Task.CompletedTask
             else
