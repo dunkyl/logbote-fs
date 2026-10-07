@@ -1,11 +1,14 @@
 [<AutoOpen>]
 module mml
 
+open System.Threading.Tasks
+
 type _Map =
     static member inline Map (x: _ option, f) = Option.map f x
     static member inline Map (x: _ array, f) = Array.map f x
     static member inline Map (x: _ list, f) = List.map f x
     static member inline Map (x: _ seq, f) = Seq.map f x
+    static member inline Map (x: _ Task, f) = task { let! x = x in return f x }
 let inline map<
     'x, 'y, ^xs, 'ys when (^xs or _Map): (static member Map: ^xs * ('x -> 'y) -> ^ys)
     > ([<InlineIfLambda>] f) x =
@@ -33,6 +36,9 @@ type _Filter =
     static member inline Filter (x: _ array, f) = Array.filter f x
     static member inline Filter (x: _ list, f) = List.filter f x
     static member inline Filter (x: _ seq, f) = Seq.filter f x
+    // static member inline Filter (x: Task<_ array>, f) = task {
+    //     return 
+    // }
 let inline filter<
     'x, 'y, ^xs when (^xs or _Filter): (static member Filter: ^xs * ('x -> 'y) -> ^xs)
     > ([<InlineIfLambda>] f) x =
@@ -47,23 +53,23 @@ let inline into_option<
     ((^x or _IntoOption): (static member IntoOption: ^x -> ^y option) x)
 
 type _OrElse =
-    static member inline OrElse (a: 'a, b: 'a option) = Option.defaultValue a b
-    // TODO: are these others lhs/rhs flipped??
-    static member inline OrElse (a: 'a option, b: 'a option) = Option.orElse a b
-    static member inline OrElse (a: 'a option, b: Result<'a, 'e>) =
-        match a with
-        | Some a -> Ok a
-        | None -> b
-    static member inline OrElse (a: Result<'a, 'ea>, b: Result<'a, 'eb>) =
-        match a, b with
+    static member inline OrElse (value: 'a option, alt: 'a) = Option.defaultValue alt value 
+    static member inline OrElse (value: 'a option, alt: 'a option) = Option.orElse alt value 
+    // static member inline OrElse (value: 'a option, alt: Result<'a, 'e>) =
+    //     match value with
+    //     | Some a -> Ok a
+    //     | None -> alt
+    static member inline OrElse (value: Result<'a, 'ea>, alt: 'a) = Result.defaultValue alt value
+    static member inline OrElse (value: Result<'a, 'ea>, alt: Result<'a, 'eb>) =
+        match value, alt with
         | Ok a, _ -> Ok a
         | _, Ok b -> Ok b
         | Error e, Error eb -> Error (e, eb)
 let inline or_else<
     ^a, ^b, ^c when (^a or ^b or _OrElse): (static member OrElse: ^a * ^b -> ^c)
-    > (a: ^a) (b: ^b) =
-    ((^a or ^b or _OrElse): (static member OrElse: ^a * ^b -> ^c) (a, b))
-let inline (|?) lhs rhs = or_else rhs lhs
+    > (value: ^a) (alt: ^b) =
+    ((^a or ^b or _OrElse): (static member OrElse: ^a * ^b -> ^c) (value, alt))
+let inline (|?) lhs rhs = or_else lhs rhs
 
 type _Fold =
     static member inline Fold (x: _ array, init, f) = Array.fold f init x
@@ -113,6 +119,8 @@ let inline take2 xs = xs |> Seq.pairwise |> Seq.head
 let mutable_map (xs: (('k * 'v) seq)) = 
     System.Collections.Generic.Dictionary(xs >>= System.Collections.Generic.KeyValuePair)
 
+let null_as_option x =
+    if isNull x then None else Some x
 
 [<AutoOpen>]
 module IO =

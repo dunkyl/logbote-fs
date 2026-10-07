@@ -11,6 +11,7 @@
         <Compile Include="lib/toml.fs" />
         <Compile Include="lib/wrap/events.fs" />
         <Compile Include="lib/wrap/apps.fs" />
+        <Compile Include="lib/pawprint.fs" />
         <Compile Include="lib/log.fs" />
         <Compile Include="lib/formats.fs" />
         <Compile Include="lib/bot.fs" />

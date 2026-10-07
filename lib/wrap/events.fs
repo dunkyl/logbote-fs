@@ -4,33 +4,21 @@ open System.Threading.Tasks
 
 open Discord.WebSocket
 
-
 type BanMetadata =
-| Regular of SocketGuildUser
+| RegularBan
 | Netban of SocketGuildUser
 | Ageban of SocketGuildUser
 
-type IHasGuild = 
-    abstract member guild: uint64
+type IDiscordEvent = interface end
 
-type IPairWithHandler<'fn0, 'r> =
-    abstract member adapt_handler: ('fn0 -> 'r) -> ('r)
+type GuildReady = GuildReady with interface IDiscordEvent
 
-type Join = Join of SocketGuildUser with // dispatched 
-    interface IPairWithHandler<SocketGuildUser, Task> with 
-        member this.adapt_handler handler = let (Join user) = this in handler user
-    interface IHasGuild with member this.guild = let (Join arg) = this in arg.Guild.Id
-        
-type Leave = Leave of SocketGuildUser
+type Join = Join of SocketGuildUser with interface IDiscordEvent
+type Leave = Leave of SocketUser with interface IDiscordEvent
 type Kick = Kick of SocketGuildUser * SocketGuildUser
-type Ban = Ban of SocketGuildUser * string * BanMetadata
+type Ban = Ban of SocketUser * string * BanMetadata with interface IDiscordEvent
 type Unban = Ban of SocketGuildUser * BanMetadata
 
-type UsernameChange = UsernameChange of SocketGuildUser * old_username: string // dispatched
+type UsernameChange = UsernameChange of SocketGuildUser * old_username: string with interface IDiscordEvent
 
-type ChannelTextMessage = ChannelTextMessage of SocketTextChannel * SocketMessage with // dispatched
-    interface IHasGuild with member this.guild = let (ChannelTextMessage (a, _)) = this in a.Guild.Id
-// type GuildCommandInvoked = GuildCommandInvoked of SocketSlashCommand with // dispatched 
-//     interface IHasGuild with member this.guild =
-//                                     let (GuildCommandInvoked arg) = this
-//                                     arg.GuildId.Value
+type ChannelTextMessage = ChannelTextMessage of SocketTextChannel * SocketMessage  with interface IDiscordEvent

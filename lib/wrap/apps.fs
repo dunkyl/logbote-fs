@@ -101,7 +101,7 @@ module Slash =
         abstract member from_cmd_inv: SocketSlashCommand -> 'output
 
     type RequiredUserCommandOption(name, desc) =
-        interface ITypedCommandOption<SocketUser> with
+        interface ITypedCommandOption<SocketGuildUser> with
             member this.into_cmd_option (): CommandOption = {
                 name = name
                 desc = desc
@@ -113,6 +113,50 @@ module Slash =
             member this.from_cmd_inv cmd_inv =
                 let opt = cmd_inv.Data.Options |> Seq.find (fun o -> o.Name = name)
                 opt.Value :?> _
+
+    type RequiredIntegerCommandOption(name, desc, min, max) =
+        interface ITypedCommandOption<int64> with
+            member this.into_cmd_option (): CommandOption = {
+                name = name
+                desc = desc
+                required = true
+                is_first = false
+                is_autocompletable = false
+                kind = Int (min, max)
+            }
+            member this.from_cmd_inv cmd_inv =
+                let opt = cmd_inv.Data.Options |> Seq.find (fun o -> o.Name = name)
+                opt.Value :?> _
+    type RequiredTextCommandOption(name, desc, min, max) =
+        interface ITypedCommandOption<string> with
+            member this.into_cmd_option (): CommandOption = {
+                name = name
+                desc = desc
+                required = true
+                is_first = false
+                is_autocompletable = false
+                kind = Str(min, max)
+            }
+            member this.from_cmd_inv cmd_inv =
+                let opt = cmd_inv.Data.Options |> Seq.find (fun o -> o.Name = name)
+                opt.Value :?> _
+
+    type OptionalIntegerCommandOption(name, desc, min, max) =
+        interface ITypedCommandOption<int64 option> with
+            member this.into_cmd_option (): CommandOption = {
+                name = name
+                desc = desc
+                required = false
+                is_first = false
+                is_autocompletable = false
+                kind = Int (min, max)
+            }
+            member this.from_cmd_inv cmd_inv =
+                let opt = cmd_inv.Data.Options |> Seq.find (fun o -> o.Name = name)
+                if isNull opt.Value then
+                    None
+                else
+                    Some(opt.Value :?> _)
         
     // type TypedCommandOption<'output> (into_cmd_option) =
     //     member this.into_cmd_option(): CommandOption = into_cmd_option()

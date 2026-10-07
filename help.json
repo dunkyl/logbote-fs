@@ -19,5 +19,52 @@
     ],
     "desc": "Reports for user joins, leaves, and updates",
     "name": "Joinlog"
+  },
+  {
+    "commands": [
+      {
+        "args": [
+          {
+            "name": "user",
+            "desc": "User to fetch warnings and info for",
+            "required": true,
+            "is_first": false,
+            "is_autocompletable": false,
+            "kind": "User"
+          },
+          {
+            "name": "severity",
+            "desc": "Amount to inrease warn level (default 1)",
+            "required": false,
+            "is_first": false,
+            "is_autocompletable": false,
+            "kind": {
+              "Int": [
+                -10,
+                10
+              ]
+            }
+          },
+          {
+            "name": "reason",
+            "desc": "Reason for warning",
+            "required": true,
+            "is_first": false,
+            "is_autocompletable": false,
+            "kind": {
+              "Str": [
+                3,
+                300
+              ]
+            }
+          }
+        ],
+        "desc": "Log a warning into the database.",
+        "name": "warn",
+        "perms": "Anyone"
+      }
+    ],
+    "desc": "Keep track of infractions by users, and apply configured punishments.",
+    "name": "Snailtime"
   }
 ]

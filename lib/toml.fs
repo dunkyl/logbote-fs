@@ -28,13 +28,17 @@ let implements_interface_def<'i> (ty: Type) =
     ty.GetInterfaces() |> Seq.exists is_generic_of<'i>
 
 let primitive_types = Set.ofList [
+    // in toml:
     typeof<bool>.FullName
     typeof<int64>.FullName
     typeof<double>.FullName
     typeof<string>.FullName
     typeof<DateTime>.FullName
+
+    // trivially convertable:
     // typeof<uint>.FullName
     typeof<uint64>.FullName
+    typeof<int>.FullName
 ]
 
 let rec is_probably_constructable_from (ty: Type) (node: obj) =
@@ -56,6 +60,7 @@ let rec from_toml_obj_ty (ty: Type) (node: obj) =
             | :? string as s when ty = typeof<int64> -> Int64.Parse s
             | :? string as s when ty = typeof<uint64> -> UInt64.Parse s
             | :? int64 as i when ty = typeof<uint64> -> uint64 i
+            | :? int64 as i when ty = typeof<int> -> int i
             | _ -> failwith $"todo: primitive {ty} from {node}: {node.GetType()}"
     else
         if FSharpType.IsRecord ty then

@@ -10,10 +10,11 @@ type HelpPermLevel =
 | Mods
 | Anyone
 
+// TODO: merge schema with GuildConfig
 type ConfigSchema = Map<uint64, {|
     name: string
     can_netban: bool
-    staff_roles: int64 array
+    lang: string
     joinlog: Features.Joinlog.JoinlogConfig
     warning_expiration_days: int64 option
 |}>
@@ -31,6 +32,7 @@ task {
 
     let features: Feature.IGuildFeature list = [
         Features.Joinlog.joinlog
+        Features.SnailTime.snailtime
     ]
 
     let help_data = [
@@ -109,7 +111,10 @@ task {
             if config.ContainsKey guild.Id then
                 log Lgbt $"{fg.gn}[+] Guild:{fg.rst} {bot.bote.nice_guild_name guild}"
                 if already_setup_guilds.Add guild.Id then
-                    bot.setup_guild guild (config_toml[$"{guild.Id}"] :?> Tomlyn.Model.TomlTable)
+                    task {
+                        do! bot.setup_guild guild (config_toml[$"{guild.Id}"] :?> Tomlyn.Model.TomlTable)
+                        do! bot.handle_guild_event (guild, Wrap.Events.GuildReady)
+                    }
                 else
                     Task.CompletedTask
             else
@@ -140,7 +145,7 @@ task {
             | :? SocketDMChannel ->
                 log_ Evnt $"Got DM:\n{message.Author}\n{message.Content}"
             | :? SocketTextChannel as c ->
-                bot.handle_event (Wrap.Events.ChannelTextMessage (c, message))
+                bot.handle_guild_event (c.Guild, Wrap.Events.ChannelTextMessage (c, message))
             | _ ->
                 failwith $"TODO messag from channel type: {message.Channel}"
             
@@ -150,16 +155,29 @@ task {
     client.add_UserJoined
         (fun user ->
             log Evnt $"[+] Member: {user}"
-            bot.handle_event (Wrap.Events.Join user)
+            bot.handle_guild_event (user.Guild, Wrap.Events.Join user)
         )
     client.add_GuildMemberUpdated
         (fun old_user user -> task {
             if old_user.HasValue then
                 if old_user.Value.Username <> user.Username then
                     log Evnt $"Username change: {user}"
-                    do! bot.handle_event (Wrap.Events.UsernameChange (user, old_user.Value.Username))
+                    do! bot.handle_guild_event (user.Guild, Wrap.Events.UsernameChange (user, old_user.Value.Username))
         })
-
+    client.add_UserLeft
+        (fun guild user ->
+            log Evnt $"[-] Member: {guild} {user}"
+            bot.handle_guild_event (guild, Wrap.Events.Leave(user))
+        )
+    client.add_UserBanned
+        (fun user guild -> task {
+            log Evnt $"[🖨️] Ban: {guild} {user}"
+            let! ban = guild.GetBanAsync user.Id
+            if ban.Reason.StartsWith "NetBan" || ban.Reason = "Under 13" then
+                () // reported by those commands
+            else
+            do! bot.handle_guild_event (guild, Wrap.Events.Ban(user, ban.Reason, Wrap.Events.BanMetadata.RegularBan))
+        })
 
     // app events
     client.add_ApplicationCommandCreated
@@ -171,7 +189,8 @@ task {
     client.add_SlashCommandExecuted
         (fun cmd_inv -> task {
             log Cmnd $"{fg.gn}Command:{fg.rst} /{cmd_inv.CommandName}"
-            do! bot.handle_command cmd_inv
+            let _ = bot.handle_command cmd_inv
+            ()
         })
     client.add_AutocompleteExecuted
         (fun autocomplete ->
@@ -187,6 +206,18 @@ task {
         (fun btn ->
             log Cmnd $"{fg.gn}Button:{fg.rst} {btn}"
             Task.CompletedTask
+            )
+    client.add_InteractionCreated
+        (fun itxn ->
+            match itxn with
+            | :? SocketMessageComponent as cmpt ->
+                task {
+                    bot.handle_component_interaction cmpt
+                    log Cmnd $"{fg.gn}Compnent interaction:{fg.rst} {cmpt}\n{cmpt.Data.CustomId}"
+                }
+            | _ ->
+                log Cmnd $"{fg.gn}Iteraction?:{fg.rst} {itxn}"
+                Task.CompletedTask
             )
         
     do! client.LoginAsync(TokenType.Bot, (IO.File.ReadAllLines "./auth/token.txt")[0])

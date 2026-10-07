@@ -9,22 +9,53 @@ open Discord.WebSocket
 
 open Bot
 
-type GuildEventContext<'config> = {
-    // guild: SocketGuild
+type CancelledCommandError () = inherit exn()
+
+type GenericContext<'config> = {
+    guild: SocketGuild
     cfg: 'config
-    // guild_cfg: GuildConfig
+    guild_cfg: GuildConfig
     bot: Bote
-} with
-    member this.send_channel channel text: Task = this.bot.send channel text
+}
 
 type GuildCmdContext<'config> = {
     guild: SocketGuild
-    // cfg: 'config
-    // guild_cfg: GuildConfig
+    cfg: 'config
+    guild_cfg: GuildConfig
     bot: Bote
     invocation: SocketSlashCommand
-}
+} with
+    member this.ephemeral_reply(text: string) = task {
+        let! _ = this.invocation.FollowupAsync(
+            text,
+            ephemeral = true,
+            allowedMentions = AllowedMentions.None
+        )
+        ()
+    }
+    member this.as_generic(): GenericContext<'config> = {
+        guild = this.guild
+        cfg = this.cfg
+        guild_cfg = this.guild_cfg
+        bot = this.bot
+    }
 
+type GuildEventContext<'config> = {
+    guild: SocketGuild
+    cfg: 'config
+    guild_cfg: GuildConfig
+    bot: Bote
+} with
+   member this.as_generic(): GenericContext<'config> = {
+       guild = this.guild
+       cfg = this.cfg
+       guild_cfg = this.guild_cfg
+       bot = this.bot
+   }
+
+        
+// type EvtCtx<'config> = EvtCtx of GuildEventContext<'config>
+// type CmdCtx<'config> = CmdCtx of GuildCmdContext<'config>
 
 type NormalizedArgsHandler<'c, 'r> = (GuildEventContext<'c> -> obj -> 'r)
 type NormalizedHandler<'c> = NormalizedArgsHandler<'c, Task>
@@ -51,12 +82,14 @@ type IGuildCommand =
         
 type GuildCommand<'config> = {
     info: Wrap.Apps.Slash.Command
-    handler: (Bote -> SocketGuild -> 'config -> SocketSlashCommand -> Task)
+    handler: (GuildCmdContext<'config> -> Task)
     autocompleters: (IGuildCommand -> int -> SocketAutocompleteInteraction -> Task) list
 } with
     interface IGuildCommand with
         member this.info = this.info
-        member this.handler = fun b g c s -> this.handler b g (c :?> 'config) s
+        member this.handler = fun b g c s -> 
+            let ctx = { invocation = s; bot = b; guild = g; cfg = c :?> 'config; guild_cfg = (b.try_guild_cfg g).Value }
+            this.handler ctx
         member this.autocompleters = this.autocompleters
 
 type IGuildFeature =
@@ -83,16 +116,20 @@ type GuildFeature<'config> = {
         member this.handle_event bote guild cfg event =
             if this.event_handlers.ContainsKey (event.GetType()) then
                 let cfg = cfg :?> 'config
-                let ctx = { cfg = cfg; bot = bote }
+                let ctx = { cfg = cfg; bot = bote; guild = guild; guild_cfg = (bote.try_guild_cfg guild).Value }
                 this.event_handlers[event.GetType()] ctx event
             else
                 Task.CompletedTask
 
-    
-type GuildCommandBuilderState0<'config> = {
-    cmd: GuildCommand<'config>
-} with
-    static member Init name desc = { cmd = {
+module Arg =
+    let user name desc = Wrap.Apps.Slash.RequiredUserCommandOption(name, desc)
+
+    let int name desc min max = Wrap.Apps.Slash.RequiredIntegerCommandOption(name, desc, min, max)
+    let int_option name desc min max = Wrap.Apps.Slash.OptionalIntegerCommandOption(name, desc, min, max)
+    let text name desc min max = Wrap.Apps.Slash.RequiredTextCommandOption(name, desc, min, max)
+
+type ZGuildCommandBuilder<'c>(name, desc) =
+    let state = {
         info = {
             name = name
             description = desc
@@ -104,59 +141,54 @@ type GuildCommandBuilderState0<'config> = {
             default_required_guild_permissions = None
             options = []
         }
-        handler = fun bote guild cfg invocation -> Task.CompletedTask
+        handler = fun _ -> failwith "command with no fn"
         autocompleters = []
-    }} 
-   
-type GuildCommandBuilderState1<'c, 'a> = {
-    arg: Wrap.Apps.Slash.ITypedCommandOption<'a>
-    prev: GuildCommandBuilderState0<'c>
-} 
+    }
+    member this.fn (fn: GuildCmdContext<'c> -> Task) = {
+        state with 
+            handler = fn
+    }
+    member this.arg (arg: Wrap.Apps.Slash.ITypedCommandOption<'a0>) =
+        ZGuildCommandBuilder1<'c, 'a0>(state, arg)
 
-type GuildCommandBuilderState1Fin<'c, 'a> = {
-    arg: Wrap.Apps.Slash.ITypedCommandOption<'a>
-    prev: GuildCommandBuilderState0<'c>
-    handler: (GuildCmdContext<'c> -> 'a -> Task<unit>)
-} 
-
-type GuildCommandBuilder<'c> (name, desc) =
-    member this.Zero () = GuildCommandBuilderState0<'c>.Init name desc
-
-    member this.Yield (arg: Wrap.Apps.Slash.ITypedCommandOption<'a>) = arg
-    member this.Yield (handler: (GuildCmdContext<'c> -> 'a -> Task<unit>)) = handler
-
-    member this.Delay f = f ()
-
-    member this.Combine (a: GuildCommandBuilderState0<'c>, b: Wrap.Apps.Slash.ITypedCommandOption<'a>): GuildCommandBuilderState1<'c, 'a> =
-        { arg = b; prev = a }
-
-    member this.Combine (a: GuildCommandBuilderState1<'c, 'a>, b: (GuildCmdContext<'c> -> 'a -> Task<unit>)): GuildCommandBuilderState1Fin<'c, 'a> =
-        { arg = a.arg; prev = a.prev; handler = b }
-    member this.Combine (a: Wrap.Apps.Slash.ITypedCommandOption<'a>, b: (GuildCmdContext<'c> -> 'a -> Task<unit>)): GuildCommandBuilderState1Fin<'c, 'a> =
-        { arg = a; prev = GuildCommandBuilderState0<'c>.Init name desc; handler = b }
-
-
-    member this.Run (state: GuildCommandBuilderState0<'c>) =
-        state.cmd
-    member this.Run (state: GuildCommandBuilderState1Fin<'c, 'a>) =
-        let cmd = state.prev.cmd
-        { cmd with
-            info.options = [state.arg.into_cmd_option()]
-            handler = (fun bote guild cfg invocation -> 
-                let ctx = { invocation = invocation; bot = bote; guild = guild }
-                let arg = state.arg.from_cmd_inv invocation
-                state.handler ctx arg
+and ZGuildCommandBuilder1<'c, 'a0>(state, arg0) =
+    let state = { state with info.options = [arg0.into_cmd_option()]}
+    member this.fn (fn: GuildCmdContext<'c> -> 'a0 -> Task): GuildCommand<'c> = {
+        state with 
+            handler = ( fun ctx -> 
+                let arg0 = arg0.from_cmd_inv ctx.invocation
+                fn ctx arg0
             )
-        }
+    }
+    member this.arg(arg1: Wrap.Apps.Slash.ITypedCommandOption<'a1>) =
+        ZGuildCommandBuilder2<'c, 'a0, 'a1>(state, arg0, arg1)
 
-module Arg =
-    let user name desc = Wrap.Apps.Slash.RequiredUserCommandOption(name, desc)
-    
-let (!/) name desc = GuildCommandBuilder<_>(name, desc)
+and ZGuildCommandBuilder2<'c, 'a0, 'a1>(state, arg0, arg1) =
+    let state = { state with info.options = [arg0.into_cmd_option(); arg1.into_cmd_option()]}
+    member this.fn (fn: GuildCmdContext<'c> -> 'a0 -> 'a1 -> Task): GuildCommand<'c> = {
+        state with 
+            handler = ( fun ctx -> 
+                let arg0 = arg0.from_cmd_inv ctx.invocation
+                let arg1 = arg1.from_cmd_inv ctx.invocation
+                fn ctx arg0 arg1
+            )
+    }
+    member this.arg(arg2: Wrap.Apps.Slash.ITypedCommandOption<'a2>) =
+        ZGuildCommandBuilder3<'c, 'a0, 'a1, 'a2>(state, arg0, arg1, arg2)
 
-let cmd1 name desc (arg: Wrap.Apps.Slash.ITypedCommandOption<'a>) fn =
-    let builder = GuildCommandBuilder<_>(name, desc)
-    builder.Combine(arg, fn)
+and ZGuildCommandBuilder3<'c, 'a0, 'a1, 'a2>(state, arg0, arg1, arg2) =
+    let state = { state with info.options = [arg0.into_cmd_option(); arg1.into_cmd_option(); arg2.into_cmd_option()]}
+    member this.fn (fn: GuildCmdContext<'c> -> 'a0 -> 'a1 -> 'a2 -> Task): GuildCommand<'c> = {
+        state with 
+            handler = ( fun ctx -> 
+                let arg0 = arg0.from_cmd_inv ctx.invocation
+                let arg1 = arg1.from_cmd_inv ctx.invocation
+                let arg2 = arg2.from_cmd_inv ctx.invocation
+                fn ctx arg0 arg1 arg2
+            )
+    }
+
+let cmd(name, desc) = ZGuildCommandBuilder<_>(name, desc)
 
 type GuildFeatureBuilderState<'config> = {
     required_intents: GatewayIntents
@@ -175,7 +207,7 @@ type GuildFeatureBuilder<'config> (name, desc) =
           event_handlers = []
           commands = [] }
     member this.Yield (intent: GatewayIntents) = { this.Zero () with required_intents = intent }
-    member this.Yield<'ev, 'r when 'r :> Task> (event_handler: GuildEventContext<'config> -> 'ev -> 'r ) =
+    member this.Yield<'ev, 'r when 'r :> Task and 'ev :> Wrap.Events.IDiscordEvent> (event_handler: GuildEventContext<'config> -> 'ev -> 'r ) =
         { this.Zero () with
             event_handlers = [typeof<'ev>, fun a b -> event_handler a (b :?> 'ev) :> Task ] }
             

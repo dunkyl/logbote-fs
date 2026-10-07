@@ -1,0 +1,44 @@
+# Change Log
+
+## [Unreleased]
+
+- All code has been rewriten. In F# for fun. No AI of course.
+- All text-based commands removed, replaced with slash commands.
+- Certain functionally has been removed to use priviledged intents more conservatively
+- Features removed (mostly for above reason):
+  - Appeals (use Evil Announcer)
+  - Banner Rotater
+  - Role and account-age based verification (use invite pausing)
+  - Bulk ping detection (use automod)
+  - FAQAQ
+  - Music and VC roles
+  - The thing that pings me when you say my name sometimes
+  - Flairs (use onboarding)
+  - VerySlowMode
+  - YouTube
+- Core
+  - Removed ?userinfo (combined into /fetch)
+  - Removed ?raw_message
+  - Removed ?bulk (i could maybe try adding it back as a slash command)
+  - Removed ?recent_reaction_removals
+  - Removed ?remove_all_role
+  - Removed ?kick_everyone_with_role
+  - (?quote had already been removed recently; use forwarded messages)
+- Joinlog/messagelog
+  - Removed invite detection (was not 100% reliable; use Discord's members page)
+- Moderation
+  - 'auto warn'/scanning messages removed (use automod)  
+  - Removed time/ban penalty for leaving while in snailtime.
+  - ?warn is now /warn
+    - Removed warning without jailing (ask if you need this)
+    - slash commands expect guild members, not arbitrary IDs
+      - ask if you need this
+  - Removed ?release (early end snailtime)
+  - Removed ?import_warn
+  - ?revoke_warn is now /revoke_warn
+    - you get a dropdown to select which warning to revoke
+  - Removed ?detail_warn
+  - ?fetch is now /fetch
+    - also includes mutual servers and account age
+  - Removed ?ban (use discord ui)
+  - ?unban is now /unban_and_reinvite

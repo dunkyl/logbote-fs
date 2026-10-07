@@ -17,26 +17,26 @@ type JoinlogConfig = {
     message_channel: uint64
 }
 
-// let (--/) a (x: GuildEventContext<'c> -> 'a -> 'b) = x
-
-let on_event<'t, 'b, 'c> (x: GuildEventContext<'c> -> 't -> 'b) = x
-
-let mutual_server_advisory guild (user: SocketUser) (bot: Bote) =
+let mutual_guild_advisory (bot: Bote) this_guild (user: SocketUser) list_all  =
     match user.MutualGuilds |> List.ofSeq with
     | [] -> "🚷 Does not share *any* servers."
-    | [_] -> "🔰 Does not share any other servers."
-    | a::b::rest ->
-        let other = if guild = a then b else a
-        let name = bot.nice_guild_name other
-        if rest.Length > 0 then
-            $"💱 From {name} and {rest.Length} others"
-        else
-            $"💱 From {name}"
+    | [_] -> "🔰 Only shares this server."
+    | many ->
+        let rest = List.filter ((<>) this_guild) many
+        let rest_names = rest >>= bot.nice_guild_name
+        if list_all then
+            let rest_names = rest_names  |> String.concat ", "
+            $"💱 Also in {rest_names}"
+        else 
+            $"💱 Also in {rest_names[0]} and {rest_names.Length - 1}"
 
-let joinlog = feature<JoinlogConfig> "Joinlog" "Reports for user joins, leaves, and updates" {
-    GatewayIntents.GuildMembers
+let joinlog = 
+    feature<JoinlogConfig> 
+        "Joinlog" 
+        "Reports for user joins, leaves, and updates" {
+    GatewayIntents.GuildMembers // for joins and leaves
 
-    on_event( fun ctx (Join user) -> task {
+    fun ctx (Join user) -> task {
         let msg = $"✅ {Formats.Inline user} joined."
 
         let! report = ctx.bot.fetch_user_report user
@@ -45,8 +45,8 @@ let joinlog = feature<JoinlogConfig> "Joinlog" "Reports for user joins, leaves, 
             if user.CreatedAt > DateTimeOffset.Now - TimeSpan.FromDays 7 then
                 $"🔰 Created on {Formats.DateRelative user.CreatedAt}"
 
-            mutual_server_advisory user.Guild user ctx.bot
-
+            mutual_guild_advisory ctx.bot user.Guild user false
+                    
             if report.is_netbanned then
                 match report.netban_reason with
                 | Some reason -> $"🌐🖨 Netbanned for {reason}"
@@ -76,15 +76,14 @@ let joinlog = feature<JoinlogConfig> "Joinlog" "Reports for user joins, leaves, 
             allowedMentions = AllowedMentions.None
         )
         ()
-    })
+    }
         
     fun { bot = bot; cfg = cfg } (UsernameChange(user, old)) ->
         bot.send cfg.join_channel $"🔄 `{old}` ▷ {Formats.Inline user}."
 
-    !/  "fetch" 
-        "List the warnings, bans, and other info for a user" {
-        Arg.user "user" "User to fetch warnings and info for"
-        fun ctx user -> task {
+    cmd("fetch", "List the warnings, bans, and other info for a user")
+        .arg(Arg.user "user" "User to fetch warnings and info for")
+        .fn(fun ctx user -> task {
 
             let! report = ctx.bot.fetch_user_report user
 
@@ -95,7 +94,7 @@ let joinlog = feature<JoinlogConfig> "Joinlog" "Reports for user joins, leaves, 
                 else
                     $"> 🕒 Created {Formats.Date user.CreatedAt }"
 
-                "> " + mutual_server_advisory ctx.guild user ctx.bot
+                "> " + mutual_guild_advisory ctx.bot ctx.guild user true
 
                 if report.is_netbanned then
                     match report.netban_reason with
@@ -132,7 +131,6 @@ let joinlog = feature<JoinlogConfig> "Joinlog" "Reports for user joins, leaves, 
                 ephemeral = true,
                 allowedMentions = AllowedMentions.None
             )
-        }
-    }
+        })
     
 }

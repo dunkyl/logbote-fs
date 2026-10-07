@@ -9,26 +9,100 @@ open Discord.WebSocket
 type GuildConfig = {
     name: string
     can_netban: bool
-    staff_roles: int64 array
+    lang: string
+    // staff_roles: int64 array
     warning_expiration_days: int64 option
 }
 
 type BotConfig = Map<uint64, GuildConfig>
 
+type DbMemelord = {
+    guild_id: uint64
+    user_id: uint64
+    length: int
+    reason: string
+    release_at: DateTimeOffset option
+} with
+    static member from_row (row: obj array) = {
+        guild_id = uint64 (row[0] :?> int64)
+        user_id = uint64 (row[1] :?> int64)
+        length = row[2] :?> int
+        reason = row[3] :?> string
+        release_at = (
+            if isNull (row[4]) then
+                None
+            else
+                Some ( DateTimeOffset(row[4] :?> DateTime, TimeSpan.Zero) )
+        )
+    }
+
 type DbWarning = {
     id: int64
-    guild: uint64
+    guild_id: uint64
     level: int
-    user: uint64
+    user_id: uint64
     indictor: uint64
     reason: string
-    time: DateTime
+    time: DateTimeOffset
 }
 
+
+[<System.Runtime.CompilerServices.InterpolatedStringHandler>]
+type QueryInterpolatedStringHandler (length: int, count: int) =
+    let str_builder = System.Text.StringBuilder length
+
+    member val current_index = 0 with get, set
+    member val parameters = Array.create count null
+
+    member this.AppendLiteral (s: string) =
+        str_builder.Append s
+        
+    member this.AppendFormatted<'t> (t: 't) =
+        let _ = str_builder.Append "(${this.current_index})"
+        this.parameters[this.current_index] <- t :> obj
+        this.current_index <- this.current_index + 1
+
+    member this.Command() =
+        let cmd = new Npgsql.NpgsqlCommand (str_builder.ToString())
+        for v in this.parameters do
+            let _ = cmd.Parameters.AddWithValue v
+            ()
+        cmd
+
+let npgsql (db: Npgsql.NpgsqlDataSource) (q: string) (parameters: obj seq) =
+    let cmd = new Npgsql.NpgsqlCommand(q)
+    cmd.Connection <- db.CreateConnection()
+    for v in parameters do
+        let _ = cmd.Parameters.AddWithValue v
+        ()
+    cmd
+
+let read_rows (reader: Data.Common.DbDataReader) = task {
+    let result = ResizeArray ()
+    while! reader.ReadAsync() do 
+        let row = ResizeArray()
+        for i in 0..reader.FieldCount do
+            row.Add (reader.GetValue i)
+        result.Add (row.ToArray())
+    return result.ToArray()
+}
+    
 // provides database, a thin discord wrapper, and where they get used together
 type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: string) =
 
     let db = Npgsql.NpgsqlDataSource.Create connectionString
+
+    member val wait_handlers = System.Collections.Generic.Dictionary<Pawprint.Pawprint, int -> Unit>()
+    member this.add_wait_handler id handler = this.wait_handlers.Add(id, handler)
+    member this.try_wait_handle id index (cmpt: SocketMessageComponent) =
+        if this.wait_handlers.ContainsKey id then
+            let h = this.wait_handlers[id]
+            let _ = this.wait_handlers.Remove id
+            h index
+            let _ = cmpt.DeferAsync()
+            ()
+        else
+            Log.log Log.Warn $"Orphan wait handler {id}"
 
     member this.nice_guild_name (guild: SocketGuild): string =
         this.try_guild_cfg guild >>= _.name |? guild.Name
@@ -41,39 +115,112 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
 
     member this.get_channel (id: uint64): SocketTextChannel = client.GetChannel id :?> _
     member this.get_guild (id: uint64): SocketGuild = client.GetGuild id
+    member this.get_user (id: uint64) = client.GetUser id
 
     member this.guilds () = client.Guilds |> List.ofSeq
-    
-    member this.get_warnings (user: SocketUser): Task<DbWarning array> = task {
-        use query = db.CreateCommand "SELECT * FROM warnings WHERE user = ($1) ORDER BY time"
+
+    member this.db_create_warning (guild: SocketGuild) (mod_: SocketUser) (user: SocketUser) (level: int) (reason: string): Task<unit> = task {
+        let db_date = DateTime.UtcNow
+        use query =
+            npgsql db
+                "INSERT INTO warnings (user_id, mod_id, guild_id, level, reason, time)
+                               VALUES ($1,      $2,     $3,       $4,    $5,     $6  )"
+                [int64 user.Id; int64 mod_.Id; int64 guild.Id; level; reason; db_date]
+        let! _ = query.ExecuteNonQueryAsync()
+        ()
+    }
+
+    member this.db_get_warnings (user: SocketUser): Task<DbWarning array> = task {
+        use query = db.CreateCommand "SELECT * FROM warnings WHERE user_id = ($1) ORDER BY time"
         let _ = query.Parameters.AddWithValue (int64 user.Id)
         let! reader = query.ExecuteReaderAsync()
-        let result = ResizeArray ()
-        while! reader.ReadAsync() do 
-            let id = reader.GetInt64 0
-            let mutable db_date = reader.GetDateTime 6
-            // account for "OOPS_DATE"
-            if db_date.Year = 2020 && db_date.Month = 7 && db_date.Day = 26 then
-                let delta = (db_date - DateTime(2020, 7, 26)).TotalSeconds / 8186.0
-                let estimate_elapsed = delta * float id
-                db_date <- db_date + TimeSpan.FromSeconds estimate_elapsed
-            result.Add { // reader.GetName ... etc instead of index?
-                id = id
-                guild = uint64 (reader.GetInt64 1)
-                level = reader.GetInt32 2
-                user = uint64 (reader.GetInt64 3)
-                indictor = uint64 (reader.GetInt64 4)
-                reason = reader.GetString 5
-                time = db_date
-            }
-        return result.ToArray()
+        let! rows = read_rows reader
+        return [|
+            for row in rows do 
+                let id = row[0] :?> int64
+                let mutable db_date = row[6] :?> DateTime
+                // account for "OOPS_DATE"
+                if db_date.Year = 2020 && db_date.Month = 7 && db_date.Day = 26 then
+                    let delta = (db_date - DateTime(2020, 7, 26)).TotalSeconds / 8186.0
+                    let estimate_elapsed = delta * float id
+                    db_date <- db_date + TimeSpan.FromSeconds estimate_elapsed
+                let db_date_utc = DateTimeOffset(db_date, TimeSpan.Zero)
+                { // reader.GetName ... etc instead of index?
+                    id = id
+                    guild_id = uint64 (row[1] :?> int64)
+                    level = row[2] :?> int
+                    user_id = uint64 (row[3] :?> int64)
+                    indictor = uint64 (row[4] :?> int64)
+                    reason = row[4] :?> string
+                    time = db_date_utc
+                }
+        |]
     }
+
+    member this.db_create_memelord (guild: SocketGuild) (user: SocketUser) (length: int) (reason: string) = task {
+        use query = 
+            npgsql db
+                "INSERT INTO memelords (guild_id, user_id, length, reason) 
+                                VALUES ($1,       $2,      $3,     $4    )"
+                [int64 guild.Id; int64 user.Id; length; reason]
+        let! _ = query.ExecuteNonQueryAsync()
+        ()
+    }
+    member this.db_get_memelord (guild: SocketGuild) (user: SocketUser) = task {
+        use query = 
+            npgsql db "SELECT * FROM memelords WHERE guild_id = $1 AND user_id = $2"
+                [int64 guild.Id; int64 user.Id]
+        let! reader = query.ExecuteReaderAsync()
+        match! read_rows reader with
+        | [||] -> return None
+        | [|row|] -> return Some (DbMemelord.from_row row)
+        | _ -> return failwith "non unique memelord session"
+    }
+    member this.db_get_guild_memelords (guild: SocketGuild) = task {
+        use query = 
+            npgsql db "SELECT * FROM memelords WHERE guild_id = $1"
+                [int64 guild.Id]
+        let! reader = query.ExecuteReaderAsync()
+        let! rows = read_rows reader
+        return rows >>= DbMemelord.from_row
+    }
+    member this.db_start_memelord (memelord: DbMemelord) = task {
+        use query = 
+            npgsql db
+                "UPDATE memelords SET release_at = $1 WHERE guild_id = $2 AND user_id = $3"
+                [
+                    DateTime.UtcNow + TimeSpan.FromMinutes (int64 memelord.length)
+                    int64 memelord.guild_id
+                    int64 memelord.user_id
+                ]
+        let! _ = query.ExecuteNonQueryAsync()
+        ()
+    }
+    member this.db_reset_memelord_to_pending (guild: SocketGuild) (user_id: uint64) = task {
+        use query = 
+            npgsql db
+                "UPDATE memelords SET release_at = $1 WHERE guild_id = $2 AND user_id = $3"
+                [null; int64 guild.Id; int64 user_id]
+        let! _ = query.ExecuteNonQueryAsync()
+        ()
+    }
+
+    member this.db_remove_memelord (guild_id: uint64) (user_id: uint64) = task {
+        use query = 
+            npgsql db
+                "DELETE memelords WHERE guild_id = $1 AND user_id = $2"
+                [int64 guild_id; int64 user_id]
+        let! _ = query.ExecuteNonQueryAsync()
+        ()
+    }
+    
+    
 
     // returns only guilds were at least one warning is present, though it may be expired.
     member this.user_warnings_by_guild (user: SocketUser) = task { 
-        let! warns = this.get_warnings user
+        let! warns = this.db_get_warnings user
         return [
-            for guild_id, warns in warns |> Seq.groupBy _.guild do
+            for guild_id, warns in warns |> Seq.groupBy _.guild_id do
                 let guild = this.get_guild guild_id
                 guild, {| 
                     level = this.sum_guild_warning_level(guild, warns)
@@ -82,24 +229,27 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
         ]
     }
 
-    member this.bans_by_guild (user: SocketUser) = task {
-        let shared = user.MutualGuilds |> List.ofSeq
-        let! all = Task.WhenAll [
-            for guild in this.guilds() do
-                if Seq.contains guild shared then
-                    ()
-                else
-                    task { 
-                        let! ban = guild.GetBanAsync user 
-                        if isNull ban then 
-                            return None
-                        else 
-                            return Some (guild, ban) 
-                    }
-        ]
-        return Seq.choose id all
+    member this.user_warnings_for_guild (guild: SocketGuild) (user: SocketUser) = task { 
+        let! warns = this.db_get_warnings user >>= filter (fun w -> w.guild_id = guild.Id)
+        return {| 
+            level = this.sum_guild_warning_level(guild, warns)
+            warns = warns
+        |}
     }
 
+    member this.bans_by_guild (user: SocketUser) = task {
+        let! bans =
+            this.guilds()
+            |> filter (fun guild -> not (Seq.contains guild user.MutualGuilds))
+            >>= fun guild -> task { 
+                let! ban = guild.GetBanAsync user 
+                return guild, ban
+            }
+            |> Task.WhenAll
+        return bans
+        |> filter (fun (_, ban) -> not(isNull ban))
+    }
+    
     member this.fetch_user_report (user: SocketUser) = task {
         let! bans = this.bans_by_guild user
         let! warnings = this.user_warnings_by_guild user
@@ -160,16 +310,10 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
 
     member private this.is_warning_expired (guild: SocketGuild) warn =
         match this.try_guild_cfg guild with
-        | None ->
-            Log.log Log.Warn $"Warning expiry for unconfigured guild: {guild}"
+        | Some { warning_expiration_days = Some days } ->
+            warn.time > DateTimeOffset.Now - TimeSpan.FromDays (int days)
+        | _ ->
             true
-        | Some cfg ->
-            let is_expired date =
-                match cfg.warning_expiration_days with
-                | Some days ->
-                    date > DateTime.Now - TimeSpan.FromDays (int days)
-                | None -> false
-            is_expired warn.time
 
     member private this.sum_guild_warning_level (guild: SocketGuild, warns) =
         warns
@@ -181,11 +325,37 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
             ) 0 
             
 
-    member this.send channel text = task {
+    member this.send channel text =
+        this.send_pinging channel text false
+
+    member this.send_pinging channel text ping = task {
         let channel = this.get_channel channel
         let! _ = channel.SendMessageAsync(
             text,
-            allowedMentions = AllowedMentions.None
+            allowedMentions = if ping then AllowedMentions.All else AllowedMentions.None
         )
         ()
     }
+
+
+    member this.wait_buttons (buttons: _ list) =
+        let interaction_id = Pawprint.pawprint()
+        let buttons_: IMessageComponentBuilder seq = [
+            for index, (name, style, _val)  in buttons |> Seq.indexed do
+                ButtonBuilder(name, $"{interaction_id}-{index}", style = style)
+        ]
+        let cmpt =
+            ComponentBuilderV2()
+                .WithActionRow(buttons_)
+                .Build()
+        let flag = new System.Threading.SemaphoreSlim(0, 1)
+        let mutable result = 0
+        this.add_wait_handler interaction_id (fun index ->
+            let _ = flag.Release()
+            result <- index
+        )
+        cmpt, task {
+            do! flag.WaitAsync()
+            let _, _, v = buttons[result]
+            return v
+        }
