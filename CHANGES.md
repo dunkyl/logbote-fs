@@ -29,10 +29,9 @@
 - Moderation
   - 'auto warn'/scanning messages removed (use automod)  
   - Removed time/ban penalty for leaving while in snailtime.
-  - ?warn is now /warn
-    - Removed warning without jailing (ask if you need this)
-    - slash commands expect guild members, not arbitrary IDs
-      - ask if you need this
+  - ?warn is now /warn (and /warn_nonmember)
+    - /warn_nonmember takes ID or username as text 
+    - use /warn_nonmember for warning without jailing
   - Removed ?release (early end snailtime)
   - Removed ?import_warn
   - ?revoke_warn is now /revoke_warn

@@ -3,6 +3,7 @@ module Features.SnailTime
 open Formats
 
 open System
+open System.Text.RegularExpressions
 open System.Threading
 open System.Threading.Tasks
 
@@ -18,10 +19,10 @@ type Punishment =
 | Ban
 
 type SnailTimeConfig = {
-    memelord_role: uint64 // SocketRole
-    snail_time_channel: uint64 // SocketTextChannel
+    memelord_role: uint64 // role
+    snail_time_channel: uint64 // text channel
     snail_time_name: string
-    levels: Map<int64, Punishment> // warn count:
+    levels: Map<int64, Punishment> // warn count: (<minutes> or "ban")
 }
 
 let snail_message lang mention is_returning reason length =
@@ -94,6 +95,77 @@ let jail_member skip_role (ctx: GenericContext<SnailTimeConfig>) (user: SocketGu
     // TODO: suspended flairs?
 }
 
+let apply_punishment (ctx: GuildCmdContext<_>) (user: SocketGuildUser) (punishment) reason = task {
+    let has_memelord = user.Roles |> Seq.exists (fun r -> r.Id = ctx.cfg.memelord_role)
+
+    match punishment with
+    | Snailtime minutes when has_memelord ->
+        match! ctx.bot.db_get_memelord ctx.guild user with
+        | Some session -> // already in jail
+            if session.release_at.IsSome then
+                if release_tasks.ContainsKey ((ctx.guild.Id, user.Id)) then
+                    let _, (cancel, _) = release_tasks.Remove((ctx.guild.Id, user.Id))
+                    cancel.Cancel()
+                else
+                    Log.log Log.Warn $"No memelord release task for waiting memelord:\n{session}"
+            // reset/restart their session with new info
+            do! ctx.bot.db_remove_memelord ctx.guild.Id user.Id
+            do! ctx.bot.db_create_memelord ctx.guild user minutes reason 
+            do! jail_member true (ctx.as_generic()) user false reason minutes
+            
+        | None ->
+            failwith $"Jailing member who had memelord role for no reason??\n{ctx}"
+    | Snailtime minutes ->
+        do! ctx.bot.db_create_memelord ctx.guild user minutes reason 
+        do! jail_member false (ctx.as_generic()) user false reason minutes
+    | Ban ->
+        do! user.BanAsync(reason = "Accumulation of warnings.")
+}
+
+let confirm_new_level (ctx: GuildCmdContext<_>) (user) (severity) = task {
+    let! warns = ctx.bot.user_warnings_for_guild ctx.guild user
+    let new_level = warns.level + severity
+    
+    if new_level < 0 then
+        let buttons, wait_result = ctx.bot.wait_buttons [
+            "Cancel", ButtonStyle.Primary, false
+            "Continue", ButtonStyle.Danger, true
+        ]
+        let! _ = ctx.invocation.FollowupAsync(
+            $"That would put their warning level below 0, at {new_level}. Are you sure you want to conintue?",
+            components = buttons,
+            ephemeral = true,
+            allowedMentions = AllowedMentions.None
+        )
+        
+        let! should_continue = wait_result
+        if not should_continue then
+            raise (CancelledCommandError())
+
+    return new_level
+}
+
+let warn_common (ctx: GuildCmdContext<_>) user severity reason = task {
+    let! new_level = confirm_new_level ctx user severity
+    do! ctx.bot.db_create_warning ctx.guild ctx.invocation.User user severity reason
+
+    let _, punishment =
+        ctx.cfg.levels
+        |> Map.toSeq
+        |> filter (fun (threshold, _) -> threshold < new_level)
+        |> Seq.maxBy fst
+    let pun_str =
+        match punishment with
+        | Snailtime minutes ->
+            $"⚠ {ctx.cfg.snail_time_name} for {Formats.Minutes minutes}"
+        | Ban -> 
+            "🖨️ Ban!"
+    do! ctx.ephemeral_reply $"{Formats.Inline user}: {new_level} - {pun_str}"
+
+    return punishment
+}
+
+        
 let snailtime = 
     feature<SnailTimeConfig> 
         "Snailtime" 
@@ -153,88 +225,49 @@ let snailtime =
     fun ctx (Wrap.Events.Ban (user, reason, meta)) -> task {
         match! ctx.bot.db_get_memelord ctx.guild user with
         | None -> ()
-        | Some _ ->
+        | Some _ -> // remove pending or waiting entry/task
             do! ctx.bot.db_remove_memelord ctx.guild.Id user.Id
             if release_tasks.ContainsKey ((ctx.guild.Id, user.Id)) then
                 let _, (cancel, _) = release_tasks.Remove((ctx.guild.Id, user.Id))
                 cancel.Cancel()
     }
     
-
-    cmd("warn", "Log a warning into the database.")
-        .arg(Arg.user "user" "User to fetch warnings and info for")
+    cmd("warn", "Log a warning and apply the configured punishment.")
+        .arg(Arg.user "user" "User to warn")
         .arg(Arg.int_option "severity" "Amount to inrease warn level (default 1)" -10 10)
         .arg(Arg.text "reason" "Reason for warning" 3 300)
         .fn(fun ctx user severity reason -> task {
-
-            do! ctx.invocation.DeferAsync(
-                ephemeral = true
-            )
-
             let severity = int (severity |? 1L)
+            
+            do! ctx.invocation.DeferAsync( ephemeral = true )
 
-            let! warns = ctx.bot.user_warnings_for_guild ctx.guild user
-
-            let new_level = warns.level + severity
-            if new_level < 0 then
-                let buttons, wait_result = ctx.bot.wait_buttons [
-                    "Cancel", ButtonStyle.Primary, false
-                    "Continue", ButtonStyle.Danger, true
-                ]
-                let! _ = ctx.invocation.FollowupAsync(
-                    $"That would put their warning level below 0, at {new_level}. Are you sure you want to conintue?",
-                    components = buttons,
-                    ephemeral = true,
-                    allowedMentions = AllowedMentions.None
-                )
-                
-                let! should_continue = wait_result
-                if not should_continue then
-                    raise (CancelledCommandError())
-
-            let mod_ = ctx.invocation.User
-
-            do! ctx.bot.db_create_warning ctx.guild mod_ user severity reason
-            let _, punishment =
-                ctx.cfg.levels
-                |> Map.toSeq
-                |> filter (fun (threshold, _) -> threshold < new_level)
-                |> Seq.maxBy fst
-
-            let has_memelord = user.Roles |> Seq.exists (fun r -> r.Id = ctx.cfg.memelord_role)
-
-            match punishment with
-            | Snailtime minutes when has_memelord ->
-                match! ctx.bot.db_get_memelord ctx.guild user with
-                | Some session -> // already in jail
-                    if session.release_at.IsSome then
-                        if release_tasks.ContainsKey ((ctx.guild.Id, user.Id)) then
-                            let _, (cancel, _) = release_tasks.Remove((ctx.guild.Id, user.Id))
-                            cancel.Cancel()
-                        else
-                            Log.log Log.Warn $"No memelord release task for waiting memelord:\n{session}"
-                    do! ctx.bot.db_remove_memelord ctx.guild.Id user.Id
-                    
-                    do! ctx.bot.db_create_memelord ctx.guild user minutes reason 
-                    do! jail_member true (ctx.as_generic()) user false reason minutes
-                    do! ctx.ephemeral_reply 
-                            ("(Already in jail)\n"
-                            + $"{Formats.Inline user}: {new_level} - ⚠ {ctx.cfg.snail_time_name} for {Formats.Minutes minutes}")
-                | None ->
-                    failwith $"Jailing member who had memelord role for no reason??\n{ctx}"
-            | Snailtime minutes ->
-                do! ctx.bot.db_create_memelord ctx.guild user minutes reason 
-                do! jail_member false (ctx.as_generic()) user false reason minutes
-                do! ctx.ephemeral_reply $"{Formats.Inline user}: {new_level} - ⚠ {ctx.cfg.snail_time_name} for {Formats.Minutes minutes}"
-            | Ban ->
-                do! user.BanAsync(reason = "Accumulation of warnings.")
-                do! ctx.ephemeral_reply $"{Formats.Inline user}: {new_level} - 🖨️ Ban!"
-               
+            let! punishment = warn_common ctx user severity reason
+            
+            do! apply_punishment ctx user punishment reason
         })
 
+    cmd("warn_nonmember", "Log a warning for users outside the server.")
+        .arg(Arg.text "user" "User to warn (ID or username)" 2 32)
+        .arg(Arg.int_option "severity" "Amount to inrease warn level (default 1)" -10 10)
+        .arg(Arg.text "reason" "Reason for warning" 3 300)
+        .fn(fun ctx user_str severity reason -> task {
+            let severity = int (severity |? 1L)
+            let user = ctx.bot.parse_user user_str
+                    
+            do! ctx.invocation.DeferAsync( ephemeral = true )
 
-    // TODO: warn_nonmember?
-    // TODO: ban_nonmember?
+            let! _ = warn_common ctx user severity reason
+            ()
+        })
+
+    cmd("ban_nonmember", "Ban a user who maybe isn't in the server")
+        .arg(Arg.text "user" "User to ban (ID or username)" 2 32)
+        .arg(Arg.text "reason" "Reason for ban" 3 512)
+        .fn(fun ctx user_str reason -> task {
+            let user = ctx.bot.parse_user user_str
+                    
+            do! ctx.guild.AddBanAsync(user, reason = reason)
+        })
     // TODO: netban
     // TODO: unnetban
     // TODO: ageban

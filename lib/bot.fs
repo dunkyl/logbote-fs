@@ -46,28 +46,10 @@ type DbWarning = {
     time: DateTimeOffset
 }
 
-
-[<System.Runtime.CompilerServices.InterpolatedStringHandler>]
-type QueryInterpolatedStringHandler (length: int, count: int) =
-    let str_builder = System.Text.StringBuilder length
-
-    member val current_index = 0 with get, set
-    member val parameters = Array.create count null
-
-    member this.AppendLiteral (s: string) =
-        str_builder.Append s
-        
-    member this.AppendFormatted<'t> (t: 't) =
-        let _ = str_builder.Append "(${this.current_index})"
-        this.parameters[this.current_index] <- t :> obj
-        this.current_index <- this.current_index + 1
-
-    member this.Command() =
-        let cmd = new Npgsql.NpgsqlCommand (str_builder.ToString())
-        for v in this.parameters do
-            let _ = cmd.Parameters.AddWithValue v
-            ()
-        cmd
+let RE_ID = Regex("(\d{8,})", RegexOptions.Compiled)
+let RE_USER_MENTION = Regex("<@(\d{8,})>", RegexOptions.Compiled)
+let RE_ROLE_MENTION = Regex("<@&(\d{8,})>", RegexOptions.Compiled)
+let RE_USERNAME = Regex("([a-z0-9._]{2,32})", RegexOptions.Compiled)
 
 let npgsql (db: Npgsql.NpgsqlDataSource) (q: string) (parameters: obj seq) =
     let cmd = new Npgsql.NpgsqlCommand(q)
@@ -113,9 +95,37 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
     member this.try_guild_cfg (guild: SocketGuild): GuildConfig option =
         this.try_guild_cfg (guild.Id)
 
-    member this.get_channel (id: uint64): SocketTextChannel = client.GetChannel id :?> _
-    member this.get_guild (id: uint64): SocketGuild = client.GetGuild id
-    member this.get_user (id: uint64) = client.GetUser id
+    member this.get_text_channel (id: uint64): SocketTextChannel = 
+        client.GetChannel id 
+        |> null_as_option
+        |> _.expect $"Channel with ID {id} not found"
+        :?> _
+    member this.get_guild (id: uint64): SocketGuild = 
+        client.GetGuild id
+        |> null_as_option
+        |> _.expect $"Guild with ID {id} not found"
+    member this.get_user (id: uint64): SocketUser = 
+        client.GetUser id
+        |> null_as_option
+        |> _.expect $"User with ID {id} not found"
+    member this.try_find_user_named (username: string) =
+        client.Guilds
+        >>= _.Users
+        |> Seq.concat
+        |> Seq.tryFind (fun u -> u.Username = username)
+
+    member this.parse_user user_str: SocketUser =
+        match user_str with
+        | Matches RE_ID [id]
+        | Matches RE_USER_MENTION [id] ->
+            let id = UInt64.Parse id
+            ctx.bot.get_user id
+        | Matches RE_USERNAME [username] ->
+            ctx.bot.try_find_user_named username
+            |> _.expect($"Failed to find any user with username {username}")
+            :> _
+        | _ ->
+            failwith "For user: expected a mention, ID, or username"
 
     member this.guilds () = client.Guilds |> List.ofSeq
 
@@ -329,7 +339,7 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
         this.send_pinging channel text false
 
     member this.send_pinging channel text ping = task {
-        let channel = this.get_channel channel
+        let channel = this.get_text_channel channel
         let! _ = channel.SendMessageAsync(
             text,
             allowedMentions = if ping then AllowedMentions.All else AllowedMentions.None

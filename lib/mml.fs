@@ -71,6 +71,22 @@ let inline or_else<
     ((^a or ^b or _OrElse): (static member OrElse: ^a * ^b -> ^c) (value, alt))
 let inline (|?) lhs rhs = or_else lhs rhs
 
+// this or expect?
+type _UnwrapOrRaise =
+    static member inline UnwrapOrRaise (value: 'a option, e: exn) = Option.defaultWith (fun () -> raise e) value 
+    static member inline UnwrapOrRaise (value: Result<'a, 'ea>, e: exn) = Result.defaultWith (fun _ -> raise e) value 
+let inline unwrap_or_raise<
+    ^a, ^c when (^a or _UnwrapOrRaise): (static member UnwrapOrRaise: ^a * exn -> ^c)
+    > (value: ^a) (e: exn) =
+    ((^a or _UnwrapOrRaise): (static member UnwrapOrRaise: ^a * exn -> ^c) (value, e))
+let inline (|?!) lhs rhs = unwrap_or_raise lhs rhs
+
+type Option<'a> with
+    member this.expect message: 'a =
+        match this with
+        | Some v -> v
+        | None -> failwith message
+
 type _Fold =
     static member inline Fold (x: _ array, init, f) = Array.fold f init x
     static member inline Fold (x: _ list, init, f) = List.fold f init x
@@ -130,6 +146,15 @@ module IO =
         else
             None
 
+[<AutoOpen>]
 module ActivePatterns =
+    open System.Text.RegularExpressions
     // bind another variable in a pattern, such as to match two cases with different numbers of fields
     let (|AndLet|) value input = (value, input)
+
+    let (|Matches|_|) (re: Regex) input =
+        let m = re.Match input
+        if m.Success then
+            Some (m.Groups >>= _.Value |> List.ofSeq)
+        else
+            None

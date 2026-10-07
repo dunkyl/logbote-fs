@@ -30,6 +30,55 @@ let mutual_guild_advisory (bot: Bote) this_guild (user: SocketUser) list_all  =
         else 
             $"💱 Also in {rest_names[0]} and {rest_names.Length - 1}"
 
+let fetch_common (ctx: GuildCmdContext<_>) user = task {
+    let! report = ctx.bot.fetch_user_report user
+
+    let msg = [
+        $"ℹ {Formats.Inline user}:"
+        if user.CreatedAt > DateTimeOffset.Now - TimeSpan.FromDays 7 then
+            $"> 🔰 Created {Formats.DateRelative user.CreatedAt }"
+        else
+            $"> 🕒 Created {Formats.Date user.CreatedAt }"
+
+        "> " + mutual_guild_advisory ctx.bot ctx.guild user true
+
+        if report.is_netbanned then
+            match report.netban_reason with
+            | Some reason -> $"> 🌐🖨 Netbanned for {reason}"
+            | None -> $"> 🌐🖨 Netbanned for ?"
+        if report.is_agebanned then
+            $"> 🚼🖨 Agebanned"
+
+        for guild_report in report.guilds do
+            let distinct_ban = guild_report.is_banned && not guild_report.is_netban && not guild_report.is_ageban
+            if guild_report.warnings.Count > 0 && distinct_ban then
+                $"**{guild_report.short_name}** - {guild_report.warning_level} and banned."
+            else if guild_report.warnings.Count > 0 then
+                $"**{guild_report.short_name}** - {guild_report.warning_level}."
+            else
+                $"**{guild_report.short_name}** - banned."
+            for warn in guild_report.warnings do
+                let symbol = 
+                    match warn.level with
+                    | x when x < 0 -> "❇"
+                    | 0 -> "ℹ"
+                    | _ -> "⚠"
+                let reason = if warn.is_expired then $"EXPIRED {warn.reason}" else warn.reason
+                $"> {symbol} {Formats.Date warn.date} {warn.level} {reason}"
+
+            if distinct_ban then
+                match guild_report.ban_reason with
+                | Some reason -> $"> 🖨 {reason}"
+                | None -> $"> 🖨 (no reason provided)"
+    ]
+    
+    do! ctx.invocation.RespondAsync(
+        msg |> String.concat "\n",
+        ephemeral = true,
+        allowedMentions = AllowedMentions.None
+    )
+}
+
 let joinlog = 
     feature<JoinlogConfig> 
         "Joinlog" 
@@ -70,7 +119,7 @@ let joinlog =
                     ()
                 
         ]
-        let channel = ctx.bot.get_channel ctx.cfg.join_channel
+        let channel = ctx.bot.get_text_channel ctx.cfg.join_channel
         let! _ = channel.SendMessageAsync(
             msg::advisories |> String.concat "\n> ",
             allowedMentions = AllowedMentions.None
@@ -84,53 +133,14 @@ let joinlog =
     cmd("fetch", "List the warnings, bans, and other info for a user")
         .arg(Arg.user "user" "User to fetch warnings and info for")
         .fn(fun ctx user -> task {
-
-            let! report = ctx.bot.fetch_user_report user
-
-            let msg = [
-                $"ℹ {Formats.Inline user}:"
-                if user.CreatedAt > DateTimeOffset.Now - TimeSpan.FromDays 7 then
-                    $"> 🔰 Created {Formats.DateRelative user.CreatedAt }"
-                else
-                    $"> 🕒 Created {Formats.Date user.CreatedAt }"
-
-                "> " + mutual_guild_advisory ctx.bot ctx.guild user true
-
-                if report.is_netbanned then
-                    match report.netban_reason with
-                    | Some reason -> $"> 🌐🖨 Netbanned for {reason}"
-                    | None -> $"> 🌐🖨 Netbanned for ?"
-                if report.is_agebanned then
-                    $"> 🚼🖨 Agebanned"
-
-                for guild_report in report.guilds do
-                    let distinct_ban = guild_report.is_banned && not guild_report.is_netban && not guild_report.is_ageban
-                    if guild_report.warnings.Count > 0 && distinct_ban then
-                        $"**{guild_report.short_name}** - {guild_report.warning_level} and banned."
-                    else if guild_report.warnings.Count > 0 then
-                        $"**{guild_report.short_name}** - {guild_report.warning_level}."
-                    else
-                        $"**{guild_report.short_name}** - banned."
-                    for warn in guild_report.warnings do
-                        let symbol = 
-                            match warn.level with
-                            | x when x < 0 -> "❇"
-                            | 0 -> "ℹ"
-                            | _ -> "⚠"
-                        let reason = if warn.is_expired then $"EXPIRED {warn.reason}" else warn.reason
-                        $"> {symbol} {Formats.Date warn.date} {warn.level} {reason}"
-
-                    if distinct_ban then
-                        match guild_report.ban_reason with
-                        | Some reason -> $"> 🖨 {reason}"
-                        | None -> $"> 🖨 (no reason provided)"
-            ]
-            
-            do! ctx.invocation.RespondAsync(
-                msg |> String.concat "\n",
-                ephemeral = true,
-                allowedMentions = AllowedMentions.None
-            )
+            do! fetch_common ctx user
+        })
+        
+    cmd("fetch_nonmember", "List the warnings, bans, and other info for a user")
+        .arg(Arg.text "user" "User to fetch warnings and info for" 2 32)
+        .fn(fun ctx user_str -> task {
+            let user = ctx.bot.parse_user user_str
+            do! fetch_common ctx user
         })
     
 }
