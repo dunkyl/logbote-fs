@@ -146,9 +146,41 @@ task {
                 log_ Evnt $"Got DM:\n{message.Author}\n{message.Content}"
             | :? SocketTextChannel as c ->
                 bot.handle_guild_event (c.Guild, Wrap.Events.ChannelTextMessage (c, message))
+            // TODO: test announcement, forum, thread, VC, etc
             | _ ->
                 failwith $"TODO messag from channel type: {message.Channel}"
             
+        )
+    client.add_MessageDeleted
+        (fun message _ ->
+            if message.HasValue then
+                let message2 = message.Value
+                match message2.Channel with
+                | :? SocketDMChannel ->
+                    log_ Evnt $"Deleted DM:\n{message2.Author}\n{message2.Content}"
+                | :? SocketTextChannel as c ->
+                    bot.handle_guild_event (c.Guild, Wrap.Events.MessageDeleted (message2))
+                | _ ->
+                    failwith $"TODO deleted messag from channel type: {message2.Channel}"
+            else
+                log_ Info $"Deleted uncached message"
+        )
+    client.add_MessageUpdated
+        (fun old_message message _ ->
+            if old_message.HasValue then
+                let old = old_message.Value.Content
+                if old <> message.Content then
+                    match message.Channel with
+                    | :? SocketDMChannel ->
+                        log_ Evnt $"Edited DM:\n{message.Author}\n{old}\n{message.Content}"
+                    | :? SocketTextChannel as c ->
+                        bot.handle_guild_event (c.Guild, Wrap.Events.MessageEdited (old, message))
+                    | _ ->
+                        failwith $"TODO messag edit from channel type: {message.Channel}"
+                else
+                    log_ Warn $"edited message without content change\n{message.GetJumpUrl()}"
+            else
+                log_ Info $"edited uncached message"
         )
 
     // guild events

@@ -17,7 +17,9 @@
         <Compile Include="lib/bot.fs" />
         <Compile Include="lib/feature.fs" />
         <Compile Include="lib/logbote.fs" />
+        <Compile Include="features/core.fs" />
         <Compile Include="features/joinlog.fs" />
+        <Compile Include="features/messagelog.fs" />
         <Compile Include="features/snailtime.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>

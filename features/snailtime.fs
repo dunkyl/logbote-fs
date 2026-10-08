@@ -87,7 +87,7 @@ let jail_member skip_role (ctx: GenericContext<SnailTimeConfig>) (user: SocketGu
     if not skip_role then
         do! user.AddRoleAsync ctx.cfg.memelord_role
     let msg = snail_message ctx.guild_cfg.lang user.Mention is_returning reason len
-    do! ctx.bot.send_pinging ctx.cfg.snail_time_channel msg true
+    do! ctx.bot.send(ctx.cfg.snail_time_channel, msg, ping=true)
     if not (isNull user.VoiceChannel) then
         do! user.ModifyAsync (fun u -> u.Channel <- Optional.Create null)
     let release_at = DateTimeOffset.Now + TimeSpan.FromMinutes(int64 len)
@@ -233,6 +233,7 @@ let snailtime =
     }
     
     cmd("warn", "Log a warning and apply the configured punishment.")
+        .required_permission(GuildPermission.BanMembers)
         .arg(Arg.user "user" "User to warn")
         .arg(Arg.int_option "severity" "Amount to inrease warn level (default 1)" -10 10)
         .arg(Arg.text "reason" "Reason for warning" 3 300)
@@ -247,6 +248,7 @@ let snailtime =
         })
 
     cmd("warn_nonmember", "Log a warning for users outside the server.")
+        .required_permission(GuildPermission.BanMembers)
         .arg(Arg.text "user" "User to warn (ID or username)" 2 32)
         .arg(Arg.int_option "severity" "Amount to inrease warn level (default 1)" -10 10)
         .arg(Arg.text "reason" "Reason for warning" 3 300)
@@ -261,6 +263,7 @@ let snailtime =
         })
 
     cmd("ban_nonmember", "Ban a user who maybe isn't in the server")
+        .required_permission(GuildPermission.BanMembers)
         .arg(Arg.text "user" "User to ban (ID or username)" 2 32)
         .arg(Arg.text "reason" "Reason for ban" 3 512)
         .fn(fun ctx user_str reason -> task {

@@ -24,8 +24,10 @@
   - Removed ?remove_all_role
   - Removed ?kick_everyone_with_role
   - (?quote had already been removed recently; use forwarded messages)
-- Joinlog/messagelog
+- Joinlog
   - Removed invite detection (was not 100% reliable; use Discord's members page)
+- Messagelog
+  - Removed deleter detection
 - Moderation
   - 'auto warn'/scanning messages removed (use automod)  
   - Removed time/ban penalty for leaving while in snailtime.

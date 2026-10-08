@@ -1,6 +1,7 @@
 module Bot
 
 open System
+open System.Text.RegularExpressions
 open System.Threading.Tasks
 
 open Discord
@@ -74,6 +75,17 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
 
     let db = Npgsql.NpgsqlDataSource.Create connectionString
 
+    let http = new Net.Http.HttpClient()
+
+    member this.http_get (url: string) = task {
+        let! response = http.GetAsync url
+        if response.IsSuccessStatusCode then
+            return Ok response
+        else
+            return Error response
+    }
+        
+
     member val wait_handlers = System.Collections.Generic.Dictionary<Pawprint.Pawprint, int -> Unit>()
     member this.add_wait_handler id handler = this.wait_handlers.Add(id, handler)
     member this.try_wait_handle id index (cmpt: SocketMessageComponent) =
@@ -96,18 +108,19 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
         this.try_guild_cfg (guild.Id)
 
     member this.get_text_channel (id: uint64): SocketTextChannel = 
-        client.GetChannel id 
-        |> null_as_option
-        |> _.expect $"Channel with ID {id} not found"
-        :?> _
+        let c: SocketChannel =
+            client.GetChannel id 
+            |> null_as_option
+            |?! exn $"Channel with ID {id} not found"
+        c :?> SocketTextChannel
     member this.get_guild (id: uint64): SocketGuild = 
         client.GetGuild id
         |> null_as_option
-        |> _.expect $"Guild with ID {id} not found"
+        |?! exn $"Guild with ID {id} not found"
     member this.get_user (id: uint64): SocketUser = 
         client.GetUser id
         |> null_as_option
-        |> _.expect $"User with ID {id} not found"
+        |?! exn $"User with ID {id} not found"
     member this.try_find_user_named (username: string) =
         client.Guilds
         >>= _.Users
@@ -119,9 +132,9 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
         | Matches RE_ID [id]
         | Matches RE_USER_MENTION [id] ->
             let id = UInt64.Parse id
-            ctx.bot.get_user id
+            this.get_user id
         | Matches RE_USERNAME [username] ->
-            ctx.bot.try_find_user_named username
+            this.try_find_user_named username
             |> _.expect($"Failed to find any user with username {username}")
             :> _
         | _ ->
@@ -334,19 +347,49 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
                 level
             ) 0 
             
-
-    member this.send channel text =
-        this.send_pinging channel text false
-
-    member this.send_pinging channel text ping = task {
-        let channel = this.get_text_channel channel
+    member this.send(channel: SocketTextChannel, text: string, ?ping) = task {
+        let ping = ping |? false
         let! _ = channel.SendMessageAsync(
             text,
             allowedMentions = if ping then AllowedMentions.All else AllowedMentions.None
         )
         ()
     }
+    member this.send(channel: uint64, text: string, ?ping) =
+        let channel = this.get_text_channel channel
+        this.send(channel, text, ?ping=ping)
 
+    member this.send_long(channel: uint64, text: string, ?ping) =
+        let texts =
+            if text.Length < 2000 then
+                [text]
+            else
+                text.Split '\n'
+                |> Seq.fold (
+                    fun (s: string list) line ->
+                        match s with
+                        | prev::others when prev.Length + line.Length < 1999 ->
+                            prev + "\n" + line::others
+                        | [] as prevs 
+                        | prevs when line.Length < 2000 ->
+                            line::prevs
+                        | [] as prevs
+                        | prevs ->
+                            List.append
+                                (line 
+                                    |> Seq.chunkBySize 2000
+                                    >>= System.String
+                                    |> Seq.rev
+                                    |> List.ofSeq)
+                                prevs
+                ) []
+                |> Seq.rev
+                |> List.ofSeq
+        let channel = this.get_text_channel channel
+        task {
+            for text in texts do
+                do! this.send(channel, text, ?ping=ping)
+        }
 
     member this.wait_buttons (buttons: _ list) =
         let interaction_id = Pawprint.pawprint()

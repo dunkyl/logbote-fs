@@ -129,27 +129,30 @@ module Arg =
     let text name desc min max = Wrap.Apps.Slash.RequiredTextCommandOption(name, desc, min, max)
 
 type ZGuildCommandBuilder<'c>(name, desc) =
-    let state = {
-        info = {
-            name = name
-            description = desc
-            in_dms = false
-            in_guild = true
-            in_private_channel = false
-            is_nsfw = false
-            is_permissible_by_default = None
-            default_required_guild_permissions = None
-            options = []
-        }
-        handler = fun _ -> failwith "command with no fn"
-        autocompleters = []
-    }
+    member val state = {
+            info = {
+                name = name
+                description = desc
+                in_dms = false
+                in_guild = true
+                in_private_channel = false
+                is_nsfw = false
+                is_permissible_by_default = None
+                default_required_guild_permissions = None
+                options = []
+            }
+            handler = fun _ -> failwith "command with no fn"
+            autocompleters = []
+        } with get, set
+    member this.required_permission p =
+        this.state <- { this.state with info.default_required_guild_permissions = Some p }
+        this
     member this.fn (fn: GuildCmdContext<'c> -> Task) = {
-        state with 
+        this.state with 
             handler = fn
     }
     member this.arg (arg: Wrap.Apps.Slash.ITypedCommandOption<'a0>) =
-        ZGuildCommandBuilder1<'c, 'a0>(state, arg)
+        ZGuildCommandBuilder1<'c, 'a0>(this.state, arg)
 
 and ZGuildCommandBuilder1<'c, 'a0>(state, arg0) =
     let state = { state with info.options = [arg0.into_cmd_option()]}
@@ -233,3 +236,5 @@ type GuildFeatureBuilder<'config> (name, desc) =
         }
 
 let feature<'config> name desc = GuildFeatureBuilder<'config>(name, desc)
+
+let global_feature name desc: obj = failwith "todo"

@@ -1,0 +1,73 @@
+module Messagelog
+
+open Formats
+
+open Wrap.Events
+open Feature
+
+type MessagelogConfig = {
+    channel: uint64  // text channel
+}
+
+let messagelog = 
+    feature<MessagelogConfig> 
+        "Messagelog" 
+        "Keep track of deleted and edited messages." {
+
+    fun ctx (MessageDeleted msg) -> task {
+
+        // abort if pluralkit
+        let! pk_message = ctx.bot.http_get $"https://api.pluralkit.me/v2/messages/{msg.Id}"
+        if pk_message.IsOk then
+            ()
+        else
+            
+        let log = String.concat "\n" [
+            $"🈲 {Formats.Inline msg.Author} in <#{msg.Channel.Id}>"
+            for line in msg.Content.Split '\n' do
+                "> " + line
+            match msg.Attachments |> List.ofSeq with
+            | [] -> ()
+            | [a] when a.ContentType.StartsWith "image" -> "-# had image 🖼"
+            | [_] -> "-# had attachments 📎"
+            | xs -> $"-# had {xs.Length} attachments"
+            // embed(s)?
+            // deletedBy?
+        ]
+        do! ctx.bot.send_long(ctx.cfg.channel, log)
+    }
+    
+    fun ctx (MessageEdited(old, msg)) -> task {
+        let new_ = msg.Content
+        let EDIT_TRIM_PADDING = 30
+        let first_diff_idx = 
+            Seq.tryFindIndex (fun (a, b) -> a <> b) (Seq.zip old new_)
+            |? 0
+
+        let last_same_idx =
+            Seq.tryFindIndex (fun (a, b) -> a = b) (Seq.zip old new_ |> Seq.rev)
+            |? 0
+
+        let trim_start (s: string) =
+            if first_diff_idx > EDIT_TRIM_PADDING + 3 then
+                "..." + s[first_diff_idx - EDIT_TRIM_PADDING..]
+            else s
+        let trim_end (s: string) =
+            if last_same_idx > EDIT_TRIM_PADDING + 3 then
+                s[..s.Length - first_diff_idx + EDIT_TRIM_PADDING] + "..."
+            else s
+            
+        let before = trim_end (trim_start old)
+        let after = trim_end (trim_start new_)
+
+        let log = String.concat "\n" [
+            $"🚼 {Formats.Inline msg.Author} in <#{msg.Channel.Id}>"
+            for line in before.Split '\n' do
+                "> " + line
+            "-# ↓"
+            for line in after.Split '\n' do
+                "> " + line
+        ]
+        do! ctx.bot.send_long(ctx.cfg.channel, log)
+    }
+}

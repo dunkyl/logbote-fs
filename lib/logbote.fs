@@ -88,6 +88,7 @@ type LGBT(client: DiscordSocketClient, features: IGuildFeature list, config, con
         this.command_handlers_by_guild_by_name[guild_id].Add(name, handler)
 
     member this.handle_guild_event (guild: SocketGuild, event: obj) =
+        // TODO: benchmark
         Task.WhenAll (this.guild_handlers[guild.Id] >>= (|>) event)
 
     member this.handle_component_interaction (cmpt: SocketMessageComponent) =
@@ -105,6 +106,7 @@ type LGBT(client: DiscordSocketClient, features: IGuildFeature list, config, con
                     let command = guild_commands[cmd_inv.CommandName]
                     task {
                         try
+                            // TODO: benchmark
                             do! command cmd_inv
                         with
                         | :? CancelledCommandError ->

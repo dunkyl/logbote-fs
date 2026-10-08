@@ -13,8 +13,7 @@ open Feature
 open Bot
     
 type JoinlogConfig = {
-    join_channel: uint64
-    message_channel: uint64
+    channel: uint64 // text channel
 }
 
 let mutual_guild_advisory (bot: Bote) this_guild (user: SocketUser) list_all  =
@@ -86,11 +85,10 @@ let joinlog =
     GatewayIntents.GuildMembers // for joins and leaves
 
     fun ctx (Join user) -> task {
-        let msg = $"✅ {Formats.Inline user} joined."
-
         let! report = ctx.bot.fetch_user_report user
         
-        let advisories = [
+        let log = String.concat "\n> " [
+            $"✅ {Formats.Inline user} joined."
             if user.CreatedAt > DateTimeOffset.Now - TimeSpan.FromDays 7 then
                 $"🔰 Created on {Formats.DateRelative user.CreatedAt}"
 
@@ -117,26 +115,22 @@ let joinlog =
                     $"⚠️ {guild_report.warning_level} warnings in {guild_report.short_name}"
                 | false, false ->
                     ()
-                
         ]
-        let channel = ctx.bot.get_text_channel ctx.cfg.join_channel
-        let! _ = channel.SendMessageAsync(
-            msg::advisories |> String.concat "\n> ",
-            allowedMentions = AllowedMentions.None
-        )
-        ()
+        do! ctx.bot.send_long(ctx.cfg.channel, log)
     }
         
     fun { bot = bot; cfg = cfg } (UsernameChange(user, old)) ->
-        bot.send cfg.join_channel $"🔄 `{old}` ▷ {Formats.Inline user}."
+        bot.send(cfg.channel, $"🔄 `{old}` ▷ {Formats.Inline user}.")
 
     cmd("fetch", "List the warnings, bans, and other info for a user")
+        .required_permission(GuildPermission.BanMembers)
         .arg(Arg.user "user" "User to fetch warnings and info for")
         .fn(fun ctx user -> task {
             do! fetch_common ctx user
         })
         
     cmd("fetch_nonmember", "List the warnings, bans, and other info for a user")
+        .required_permission(GuildPermission.BanMembers)
         .arg(Arg.text "user" "User to fetch warnings and info for" 2 32)
         .fn(fun ctx user_str -> task {
             let user = ctx.bot.parse_user user_str
