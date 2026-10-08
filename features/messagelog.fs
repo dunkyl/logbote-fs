@@ -1,4 +1,4 @@
-module Messagelog
+module Features.Messagelog
 
 open Formats
 

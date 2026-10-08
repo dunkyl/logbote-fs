@@ -33,6 +33,7 @@ task {
     let features: Feature.IGuildFeature list = [
         Features.Joinlog.joinlog
         Features.SnailTime.snailtime
+        Features.Messagelog.messagelog
     ]
 
     let help_data = [

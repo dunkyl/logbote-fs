@@ -1,4 +1,4 @@
-module Core
+module Features.Core
 
 open System.Threading.Tasks
 open Discord
