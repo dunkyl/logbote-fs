@@ -11,6 +11,7 @@ type Tag =
 | Feat
 | Cmnd
 | Evnt
+| Wskt
 
 let fg_rgb r g b =
     $"\x1b[38;2;{r};{g};{b}m"
@@ -69,6 +70,7 @@ let log_mailbox = new MailboxProcessor<(Tag * string)>(
                 | Warn -> $"{fg.lt.yl}[WARN]{fg.rst}"
                 | Cmnd -> $"{fg_8b 208}[CMND]{fg.rst}"
                 | Evnt -> $"{fg_8b 101}[EVNT]{fg.rst}"
+                | Wskt -> $"{fg.lt.cn}[WSKT]{fg.rst}"
             printfn $"{time_stamp} {level_stamp} {lines[0]}"
             for line in lines[1..] do
                 // printfn $"                         {fg_grey}.{fg_reset} {line}"

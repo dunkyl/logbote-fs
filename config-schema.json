@@ -10,26 +10,67 @@
                 "joinlog": {
                     "type": "object",
                     "properties": {
-                        "join_channel": {
-                            "type": "number"
-                        },
-                        "message_channel": {
+                        "channel": {
                             "type": "number"
                         }
                     },
                     "required": [
-                        "join_channel",
-                        "message_channel"
+                        "channel"
+                    ]
+                },
+                "lang": {
+                    "type": "string"
+                },
+                "messagelog": {
+                    "type": "object",
+                    "properties": {
+                        "channel": {
+                            "type": "number"
+                        }
+                    },
+                    "required": [
+                        "channel"
                     ]
                 },
                 "name": {
                     "type": "string"
                 },
-                "staff_roles": {
-                    "type": "array",
-                    "items": {
-                        "type": "number"
-                    }
+                "snailtime": {
+                    "type": "object",
+                    "properties": {
+                        "levels": {
+                            "type": "object",
+                            "patternProperties": {
+                                "^(0x)?[0-9]\u002B$": {
+                                    "anyOf": [
+                                        {
+                                            "enum": [
+                                                "ban"
+                                            ]
+                                        },
+                                        {
+                                            "type": "number"
+                                        }
+                                    ]
+                                }
+                            }
+                        },
+                        "memelord_role": {
+                            "type": "number"
+                        },
+                        "snail_time_channel": {
+                            "type": "number"
+                        },
+                        "snail_time_name": {
+                            "type": "string"
+                        }
+                    },
+                    "required": [
+                        "memelord_role",
+                        "snail_time_channel",
+                        "snail_time_name",
+                        "levels"
+                    ]
                 },
                 "warning_expiration_days": {
                     "type": "number"
@@ -38,8 +79,10 @@
             "required": [
                 "can_netban",
                 "joinlog",
+                "lang",
+                "messagelog",
                 "name",
-                "staff_roles"
+                "snailtime"
             ]
         }
     },

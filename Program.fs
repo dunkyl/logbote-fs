@@ -10,12 +10,15 @@ type HelpPermLevel =
 | Mods
 | Anyone
 
+type GuildConfig_ = GuildConfig_ of Bot.GuildConfig
 // TODO: merge schema with GuildConfig
 type ConfigSchema = Map<uint64, {|
     name: string
     can_netban: bool
     lang: string
     joinlog: Features.Joinlog.JoinlogConfig
+    snailtime: Features.Moderation.ModerationConfig
+    messagelog: Features.Messagelog.MessagelogConfig
     warning_expiration_days: int64 option
 |}>
 
@@ -32,7 +35,7 @@ task {
 
     let features: Feature.IGuildFeature list = [
         Features.Joinlog.joinlog
-        Features.SnailTime.snailtime
+        Features.Moderation.moderation
         Features.Messagelog.messagelog
     ]
 
@@ -85,13 +88,16 @@ task {
 
     let db_conn = (IO.File.ReadAllLines "./auth/db.txt")[0]
     try 
-        use _ = new Npgsql.NpgsqlConnection(db_conn)
-        ()
+        use db = Npgsql.NpgsqlDataSource.Create db_conn
+        let! conn = db.OpenConnectionAsync()
+        log Info $"Database OK {conn.ServerVersion}"
+        do! conn.CloseAsync()
     with
     | :? Npgsql.NpgsqlException as e ->
         // possible: psql is starting up after server restart (just wait and continue)
         log Errr $"Database poke fail:\n{e}"
         do! Task.Delay (TimeSpan.FromSeconds 15.)
+    
     let bot = Logbote.LGBT(client, features, config, db_conn)
 
     let already_setup_guilds = System.Collections.Generic.HashSet()
@@ -99,18 +105,29 @@ task {
     // Gateway/system events
     client.add_Log (fun msg -> 
         let str = $"{msg.Source}: {msg.Message}"
-        if not (isNull msg.Exception) then
-            log_ Errr $"{str} ({msg.Severity})\n{msg.Exception}"
-        else if msg.Severity <> LogSeverity.Info then
-            log_ Info $"{str} ({msg.Severity})"
-        else
+        match msg.Source, msg.Message, msg.Severity, msg.Exception with
+        | "Gateway", _, LogSeverity.Warning, :? System.Net.WebSockets.WebSocketException 
+        | "Gateway", (
+            "Ready" | "Connected" | "Connecting" | "Disconnected" | "Disconnecting"
+            ), _, _ ->
+            // reported in other handlers
+            Task.CompletedTask
+        | _, _, LogSeverity.Info, null -> // gateway info usually
             log_ Info str
+        | _, _, LogSeverity.Warning, null -> 
+            log_ Warn str
+        | _, _, LogSeverity.Error, null -> 
+            log_ Errr str
+        | _, _, _, null -> // non-exception other??
+            log_ Info $"{str} (other severity {msg.Severity})"
+        | _, _, _, exn ->
+            log_ Errr $"{str} ({msg.Severity})\n{exn}"
     )
     
     client.add_GuildAvailable
         (fun guild ->
             if config.ContainsKey guild.Id then
-                log Lgbt $"{fg.gn}[+] Guild:{fg.rst} {bot.bote.nice_guild_name guild}"
+                log Lgbt $"{fg.gn}[+] Guild:{fg.rst} {bot.nice_guild_name guild}"
                 if already_setup_guilds.Add guild.Id then
                     task {
                         do! bot.setup_guild guild (config_toml[$"{guild.Id}"] :?> Tomlyn.Model.TomlTable)
@@ -195,22 +212,56 @@ task {
             if old_user.HasValue then
                 if old_user.Value.Username <> user.Username then
                     log Evnt $"Username change: {user}"
-                    do! bot.handle_guild_event (user.Guild, Wrap.Events.UsernameChange (user, old_user.Value.Username))
+                    do! bot.handle_guild_event (user.Guild, Wrap.Events.UsernameChange (old_user.Value.Username, user))
         })
-    client.add_UserLeft
-        (fun guild user ->
-            log Evnt $"[-] Member: {guild} {user}"
-            bot.handle_guild_event (guild, Wrap.Events.Leave(user))
-        )
+    let recent_bans = ResizeArray()
     client.add_UserBanned
         (fun user guild -> task {
+            recent_bans.Add (guild.Id, user.Id)
+            if recent_bans.Count > 10 then
+                recent_bans.RemoveAt 0
             log Evnt $"[🖨️] Ban: {guild} {user}"
             let! ban = guild.GetBanAsync user.Id
-            if ban.Reason.StartsWith "NetBan" || ban.Reason = "Under 13" then
-                () // reported by those commands
+            if ban.Reason.StartsWith "NetBan - " then
+                () // reported by /netban
             else
             do! bot.handle_guild_event (guild, Wrap.Events.Ban(user, ban.Reason, Wrap.Events.BanMetadata.RegularBan))
         })
+    client.add_UserUnbanned
+        (fun user guild -> task {
+            log Evnt $"[🈚] Unban: {guild} {user}"
+            do! bot.handle_guild_event (guild, Wrap.Events.Unban user)
+        })
+    let recent_kicks = ResizeArray()
+    client.add_AuditLogCreated
+        (fun audit guild -> 
+            match audit.Data with
+            | :? SocketKickAuditLogData as data ->
+                log Evnt $"Audit kick: {guild} {data.Target}"
+                recent_kicks.Add(guild.Id, data.Target.Id, audit.User)
+                if recent_kicks.Count > 10 then
+                    recent_kicks.RemoveAt 0
+            | _ -> ()
+            Task.CompletedTask
+        )
+    client.add_UserLeft
+        (fun guild user ->
+            let _ = task {
+                log Evnt $"[-] Member: {guild} {user}"
+                do! Task.Delay (TimeSpan.FromSeconds 1L)
+                if recent_bans.Contains (guild.Id, user.Id) then
+                    let _ = recent_bans.Remove (guild.Id, user.Id)
+                    ()
+                else 
+                    match Seq.tryFind (fun (g, u, _) -> guild.Id = g && user.Id = u) recent_kicks with
+                    | Some (_, _, mod_) ->
+                        let _ = recent_kicks.Remove (guild.Id, user.Id, mod_)
+                        do! bot.handle_guild_event (guild, Wrap.Events.Kick(user, mod_))
+                    | _ ->
+                        do! bot.handle_guild_event (guild, Wrap.Events.Leave user)
+            }
+            Task.CompletedTask
+        )
 
     // app events
     client.add_ApplicationCommandCreated
@@ -245,9 +296,10 @@ task {
             match itxn with
             | :? SocketMessageComponent as cmpt ->
                 task {
-                    bot.handle_component_interaction cmpt
                     log Cmnd $"{fg.gn}Compnent interaction:{fg.rst} {cmpt}\n{cmpt.Data.CustomId}"
+                    bot.handle_component_interaction cmpt
                 }
+            | :? SocketSlashCommand -> Task.CompletedTask
             | _ ->
                 log Cmnd $"{fg.gn}Iteraction?:{fg.rst} {itxn}"
                 Task.CompletedTask

@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
 
     <PropertyGroup>
         <TargetFramework>net10.0</TargetFramework>
@@ -14,13 +14,13 @@
         <Compile Include="lib/pawprint.fs" />
         <Compile Include="lib/log.fs" />
         <Compile Include="lib/formats.fs" />
+        <Compile Include="lib/api.fs" />
         <Compile Include="lib/bot.fs" />
         <Compile Include="lib/feature.fs" />
         <Compile Include="lib/logbote.fs" />
-        <Compile Include="features/core.fs" />
         <Compile Include="features/joinlog.fs" />
         <Compile Include="features/messagelog.fs" />
-        <Compile Include="features/snailtime.fs" />
+        <Compile Include="features/moderation.fs" />
         <Compile Include="Program.fs" />
     </ItemGroup>
 

@@ -32,8 +32,8 @@ let mutual_guild_advisory (bot: Bote) this_guild (user: SocketUser) list_all  =
 let fetch_common (ctx: GuildCmdContext<_>) user = task {
     let! report = ctx.bot.fetch_user_report user
 
-    let msg = [
-        $"ℹ {Formats.Inline user}:"
+    let msg = String.concat "\n" [
+        $"ℹ\ufe0f {Formats.Username user}:"
         if user.CreatedAt > DateTimeOffset.Now - TimeSpan.FromDays 7 then
             $"> 🔰 Created {Formats.DateRelative user.CreatedAt }"
         else
@@ -59,9 +59,9 @@ let fetch_common (ctx: GuildCmdContext<_>) user = task {
             for warn in guild_report.warnings do
                 let symbol = 
                     match warn.level with
-                    | x when x < 0 -> "❇"
-                    | 0 -> "ℹ"
-                    | _ -> "⚠"
+                    | x when x < 0 -> "❇\ufe0f"
+                    | 0 -> "ℹ\ufe0f"
+                    | _ -> "⚠\ufe0f"
                 let reason = if warn.is_expired then $"EXPIRED {warn.reason}" else warn.reason
                 $"> {symbol} {Formats.Date warn.date} {warn.level} {reason}"
 
@@ -71,11 +71,7 @@ let fetch_common (ctx: GuildCmdContext<_>) user = task {
                 | None -> $"> 🖨 (no reason provided)"
     ]
     
-    do! ctx.invocation.RespondAsync(
-        msg |> String.concat "\n",
-        ephemeral = true,
-        allowedMentions = AllowedMentions.None
-    )
+    do! ctx.public_1st msg
 }
 
 let joinlog = 
@@ -88,7 +84,7 @@ let joinlog =
         let! report = ctx.bot.fetch_user_report user
         
         let log = String.concat "\n> " [
-            $"✅ {Formats.Inline user} joined."
+            $"✅ {Formats.Username user} joined."
             if user.CreatedAt > DateTimeOffset.Now - TimeSpan.FromDays 7 then
                 $"🔰 Created on {Formats.DateRelative user.CreatedAt}"
 
@@ -119,8 +115,24 @@ let joinlog =
         do! ctx.bot.send_long(ctx.cfg.channel, log)
     }
         
-    fun { bot = bot; cfg = cfg } (UsernameChange(user, old)) ->
-        bot.send(cfg.channel, $"🔄 `{old}` ▷ {Formats.Inline user}.")
+    fun { bot = bot; cfg = cfg } (UsernameChange(old, user)) ->
+        bot.send(cfg.channel, $"🔄 `{old}` ▷ {Formats.Username user}.")
+        
+    fun { bot = bot; cfg = cfg } (Ban(user, _, meta)) ->
+        match meta with
+        | RegularBan ->
+            bot.send(cfg.channel, $"🖨 {Formats.Username user} was banned.")
+        | Netban _ ->
+            bot.send(cfg.channel, $"🌐🖨 {Formats.Username user} was netbanned.")
+            
+    fun { bot = bot; cfg = cfg } (Kick(user, mod_)) ->
+        bot.send(cfg.channel, $"❌ {Formats.Username user} was kicked by {mod_.Mention}.")
+        
+    fun { bot = bot; cfg = cfg } (Leave user) ->
+        bot.send(cfg.channel, $"🟥 {Formats.Username user} left.")
+        
+    fun { bot = bot; cfg = cfg } (Unban user) ->
+        bot.send(cfg.channel, $"🈚 {Formats.Username user} was unbanned.")
 
     cmd("fetch", "List the warnings, bans, and other info for a user")
         .required_permission(GuildPermission.BanMembers)

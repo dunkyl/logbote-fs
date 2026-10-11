@@ -1,9 +1,8 @@
-module Features.SnailTime
+module Features.Moderation
 
 open Formats
 
 open System
-open System.Text.RegularExpressions
 open System.Threading
 open System.Threading.Tasks
 
@@ -18,11 +17,12 @@ type Punishment =
 | Snailtime of minutes: int
 | Ban
 
-type SnailTimeConfig = {
+type ModerationConfig = {
     memelord_role: uint64 // role
     snail_time_channel: uint64 // text channel
     snail_time_name: string
     levels: Map<int64, Punishment> // warn count: (<minutes> or "ban")
+    appeal_link: string option
 }
 
 let snail_message lang mention is_returning reason length =
@@ -83,7 +83,7 @@ let start_release_task (bot: Bote) (role_id) (guild_id) (user_id) release_at =
         })
     )
 
-let jail_member skip_role (ctx: GenericContext<SnailTimeConfig>) (user: SocketGuildUser) is_returning reason (len: int) = task {
+let jail_member skip_role (ctx: GenericContext<ModerationConfig>) (user: SocketGuildUser) is_returning reason (len: int) = task {
     if not skip_role then
         do! user.AddRoleAsync ctx.cfg.memelord_role
     let msg = snail_message ctx.guild_cfg.lang user.Mention is_returning reason len
@@ -131,11 +131,9 @@ let confirm_new_level (ctx: GuildCmdContext<_>) (user) (severity) = task {
             "Cancel", ButtonStyle.Primary, false
             "Continue", ButtonStyle.Danger, true
         ]
-        let! _ = ctx.invocation.FollowupAsync(
+        do! ctx.public_1st(
             $"That would put their warning level below 0, at {new_level}. Are you sure you want to conintue?",
-            components = buttons,
-            ephemeral = true,
-            allowedMentions = AllowedMentions.None
+            components = buttons
         )
         
         let! should_continue = wait_result
@@ -146,6 +144,9 @@ let confirm_new_level (ctx: GuildCmdContext<_>) (user) (severity) = task {
 }
 
 let warn_common (ctx: GuildCmdContext<_>) user severity reason = task {
+
+    do! ctx.invocation.DeferAsync( ephemeral = false )
+    
     let! new_level = confirm_new_level ctx user severity
     do! ctx.bot.db_create_warning ctx.guild ctx.invocation.User user severity reason
 
@@ -153,43 +154,52 @@ let warn_common (ctx: GuildCmdContext<_>) user severity reason = task {
         ctx.cfg.levels
         |> Map.toSeq
         |> filter (fun (threshold, _) -> threshold < new_level)
+        >>= fun (threshold, pun) -> threshold, Some pun
+        |> Seq.append [0, None]
         |> Seq.maxBy fst
     let pun_str =
         match punishment with
-        | Snailtime minutes ->
-            $"⚠ {ctx.cfg.snail_time_name} for {Formats.Minutes minutes}"
-        | Ban -> 
+        | None ->
+            $"⚠\ufe0f No punishment"
+        | Some (Snailtime minutes) ->
+            $"⚠\ufe0f {ctx.cfg.snail_time_name} for {Formats.Minutes minutes}"
+        | Some Ban -> 
             "🖨️ Ban!"
-    do! ctx.ephemeral_reply $"{Formats.Inline user}: {new_level} - {pun_str}"
+        + if severity <= 0 then " (not applied)" else ""
+    do! ctx.public_1st $"{Formats.Username user}: {new_level} - {pun_str}"
 
     return punishment
 }
 
         
-let snailtime = 
-    feature<SnailTimeConfig> 
-        "Snailtime" 
+let moderation = 
+    feature<ModerationConfig> 
+        "Moderation" 
         "Keep track of infractions by users, and apply configured punishments." {
     GatewayIntents.GuildMembers // for joins and leaves
     GatewayIntents.GuildMessages // (not content) for starting memelord timers
 
+    // at startup, release anyone left behind and start release tasks
     fun ctx (GuildReady) -> task {
         let! memelords = ctx.bot.db_get_guild_memelords ctx.guild
+        Log.log Log.Info $"{memelords.Length} memelord sessions in {ctx.bot.nice_guild_name ctx.guild}"
 
+        
         for memelord in memelords do
             match memelord.release_at with
             | Some time when time < DateTimeOffset.Now -> // finished
-                Log.log Log.Info $"Memelord finish since last run:\n{memelord}"
+                Log.log_nest 1 Log.Info $"Memelord finish since last run:\n{memelord}"
                 do! release_memelord ctx.bot ctx.cfg.memelord_role memelord.guild_id memelord.user_id
             | Some _ when isNull (ctx.guild.GetUser memelord.user_id) -> // left before end?
-                Log.log Log.Info $"Memelord left since last run:\n{memelord}"
+                Log.log_nest 1 Log.Info $"Memelord left since last run:\n{memelord}"
                 do! ctx.bot.db_reset_memelord_to_pending ctx.guild memelord.user_id
             | Some time -> // still during punishment
-                Log.log Log.Info $"Continuing memelord session:\n{memelord}"
+                Log.log_nest 1 Log.Info $"Continuing memelord session:\n{memelord}"
                 start_release_task ctx.bot ctx.cfg.memelord_role memelord.guild_id memelord.user_id time
             | _ -> () // pending memelords
     }
-    
+
+    // when memelords rejoin, continue jail
     fun ctx (Join user) -> task {
         match! ctx.bot.db_get_memelord ctx.guild user with
         | Some memelord ->
@@ -197,6 +207,7 @@ let snailtime =
         | None -> ()
     }
 
+    // when memelords leave, stop their timer
     fun ctx (Leave user) -> task {
         match! ctx.bot.db_get_memelord ctx.guild user with
         | Some memelord when memelord.release_at.IsNone -> // pending memelord
@@ -211,6 +222,7 @@ let snailtime =
         | _ -> ()
     }
 
+    // when memelords send a message in snailtime, start their timer
     fun ctx (ChannelTextMessage (channel, msg)) -> task {
         if channel.Id = ctx.cfg.snail_time_channel then
             match! ctx.bot.db_get_memelord ctx.guild msg.Author with
@@ -222,7 +234,7 @@ let snailtime =
        
     }
 
-    fun ctx (Wrap.Events.Ban (user, reason, meta)) -> task {
+    fun ctx (Wrap.Events.Ban (user, _, _)) -> task {
         match! ctx.bot.db_get_memelord ctx.guild user with
         | None -> ()
         | Some _ -> // remove pending or waiting entry/task
@@ -240,11 +252,11 @@ let snailtime =
         .fn(fun ctx user severity reason -> task {
             let severity = int (severity |? 1L)
             
-            do! ctx.invocation.DeferAsync( ephemeral = true )
-
-            let! punishment = warn_common ctx user severity reason
-            
-            do! apply_punishment ctx user punishment reason
+            match! warn_common ctx user severity reason with
+            | Some punishment when severity > 0 ->
+                do! apply_punishment ctx user punishment reason
+            | _ ->
+                ()
         })
 
     cmd("warn_nonmember", "Log a warning for users outside the server.")
@@ -255,13 +267,71 @@ let snailtime =
         .fn(fun ctx user_str severity reason -> task {
             let severity = int (severity |? 1L)
             let user = ctx.bot.parse_user user_str
-                    
-            do! ctx.invocation.DeferAsync( ephemeral = true )
 
             let! _ = warn_common ctx user severity reason
             ()
         })
 
+    cmd("revoke_warn", "Remove a previous warning completely.")
+        .required_permission(GuildPermission.BanMembers)
+        .arg(Arg.user "user" "User to remove a warning from")
+        .fn(fun ctx user -> task {
+            let! warns = ctx.bot.user_warnings_for_guild ctx.guild user
+            let warns = warns.warns
+            // make dropdowns
+            let cmpt, itxn_task = 
+                ctx.bot.waitable_itxn(fun id builder ->
+                    builder.AddComponents [|
+                        for i, w in Seq.indexed warns do
+                            SelectMenuBuilder($"{id}-0").AddOption(
+                                SelectMenuOptionBuilder($"{w.level} - {w.reason}", $"{i}")
+                            ) :> IMessageComponentBuilder
+                    |]
+                )
+            let! _ = ctx.public_1st(
+                "Select a warning to remove",
+                components = cmpt
+            )
+            let! _, cmpt_result = itxn_task
+
+            let warning = warns[Int32.Parse cmpt_result.Data.Value]
+
+            do! ctx.bot.db_delete_warning warning.id
+
+            do! ctx.public_followup "✅ Warning removed."
+            
+        })
+
+    cmd("ban_and_notify", "Ban a user and DM them the reason")
+        .required_permission(GuildPermission.BanMembers)
+        .arg(Arg.user "user" "User to ban")
+        .arg(Arg.text "reason" "Reason for ban" 3 512)
+        .fn(fun ctx user reason -> task {
+            let ok =
+                try
+                    let! _ = user.SendMessageAsync(
+                        String.concat "\n" [
+                            $"You have been banned from **{ctx.guild}** with the following reason:"
+                            $"> {reason}"
+                            "(Do not reply to this DM, it isn't read)"
+                            match ctx.cfg.appeal_link with 
+                            | None -> ()
+                            | Some link ->
+                                $"After taking some time to reflect on your actions, appeal your ban here: <{link}>"
+                            
+                        ]
+                    )
+                    true
+                with
+                | :? Discord.Net.HttpException -> false
+            do! ctx.guild.AddBanAsync(user, reason = reason)
+
+            if ok then
+                do! ctx.public_1st $"✅ Banned {Formats.Username user} and told their reason."
+            else
+                do! ctx.public_1st $"🈲 Banned {Formats.Username user}, but couldn't DM this user the reason."
+        })
+        
     cmd("ban_nonmember", "Ban a user who maybe isn't in the server")
         .required_permission(GuildPermission.BanMembers)
         .arg(Arg.text "user" "User to ban (ID or username)" 2 32)
@@ -271,9 +341,109 @@ let snailtime =
                     
             do! ctx.guild.AddBanAsync(user, reason = reason)
         })
-    // TODO: netban
-    // TODO: unnetban
-    // TODO: ageban
-    // TODO: unageban
-    // TODO: unban_and_reinvite
+
+    cmd("unban_and_reinvite", "Unban a user and try to invite them back")
+        .required_permission(GuildPermission.BanMembers)
+        .arg(Arg.text "user" "User to ban (ID or username)" 2 32)
+        .fn(fun ctx user_str -> task {
+            let user = ctx.bot.parse_user user_str
+
+            let! _ = ctx.guild.RemoveBanAsync user.Id
+
+            let! sent_invite = task {
+                if user.MutualGuilds.Count > 0 then
+                    let! invite = (ctx.guild.TextChannels |> Seq.head).CreateInviteAsync(
+                        maxAge = 24*60*6,
+                        maxUses = 1,
+                        isUnique = true
+                    )
+                    try
+                        let! _ = user.SendMessageAsync(
+                            String.concat "\n" [
+                                $"You have been unbanned from **{ctx.guild}**"
+                                $"If you want to rejoin, you can! {invite.Url}"
+                            ]
+                        )
+                        return true
+                    with
+                    | :? Discord.Net.HttpException -> return false
+                else return false
+            }
+
+            if sent_invite then
+                do! ctx.public_1st $"✅ Unbanned {Formats.Username user} and re-invited them."
+            else
+                do! ctx.public_1st $"🈲 Unbanned {Formats.Username user}, but couldn't DM this user an invite."
+        })
+
+    cmd("netban", "Ban a user from every Logbote server!! Use sparingly, on raiders or exceptional cases.")
+        .required_permission(GuildPermission.BanMembers)
+        .arg(Arg.user "user" "User to ban everywhere")
+        .arg(Arg.text "reason" "Reason for ban" 3 512)
+        .fn(fun ctx user reason -> task {
+            do! ctx.invocation.DeferAsync()
+
+            let initial_shared = user.MutualGuilds.Count
+            let mutable ok = 0
+            for guild in ctx.bot.configured_guilds() do
+                try
+                    do! guild.AddBanAsync(user, reason = $"NetBan - {reason}")
+                    ok <- ok + 1
+                with
+                | :? Discord.Net.HttpException as e ->
+                    do! ctx.public_followup $"❌ Failed ban on {ctx.bot.nice_guild_name guild}"
+                do! ctx.bot.handle_guild_event(
+                    guild, 
+                    Wrap.Events.Ban(user, reason, Wrap.Events.BanMetadata.Netban ctx.invocation.User)
+                )
+
+            do! ctx.public_followup $"🌐🖨 {Formats.Username user} was banned on {ok} servers ({initial_shared} shared)."
+            
+            do! ctx.bot.ws_broadcast (
+                {|
+                    action = "netban"
+                    user = user.Id
+                    guild = ctx.guild.Id
+                    reason = reason
+                |}
+                |> System.Text.Json.JsonSerializer.Serialize
+            )
+        })
+            
+        
+    cmd("unnetban", "unban a user from every server they were netbanned from")
+        .required_permission(GuildPermission.BanMembers)
+        .arg(Arg.user "user" "User to unban everywhere")
+        .arg(Arg.text "reason" "Reason for ban" 3 512)
+        .fn(fun ctx user reason -> task {
+            do! ctx.invocation.DeferAsync()
+
+            let mutable ok = 0
+            for guild in ctx.bot.configured_guilds() do
+                match! guild.GetBanAsync user.Id with
+                | null -> ()
+                | ban when ban.Reason.ToLowerInvariant().Contains "netban" ->
+                    try
+                        do! guild.RemoveBanAsync(user, options = RequestOptions(AuditLogReason = $"Undo NetBan - {reason}"))
+                        ok <- ok + 1
+                    with
+                    | :? Discord.Net.HttpException as e ->
+                        do! ctx.public_followup $"❌ Failed unban on {ctx.bot.nice_guild_name guild}"
+                | _ -> ()
+
+            do! ctx.public_followup $"🌐🈚 {Formats.Username user} was unbanned from {ok} servers."
+            
+            do! ctx.bot.ws_broadcast (
+                {|
+                    action = "unnetban"
+                    user = user.Id
+                    guild = ctx.guild.Id
+                    reason = reason
+                |}
+                |> System.Text.Json.JsonSerializer.Serialize
+            )
+            
+        })
+
+    // TODO: ageban?
 }

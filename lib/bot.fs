@@ -3,6 +3,8 @@ module Bot
 open System
 open System.Text.RegularExpressions
 open System.Threading.Tasks
+open System.Collections.Generic
+open Microsoft.AspNetCore.Http
 
 open Discord
 open Discord.WebSocket
@@ -38,11 +40,11 @@ type DbMemelord = {
     }
 
 type DbWarning = {
-    id: int64
+    id: int
     guild_id: uint64
     level: int
     user_id: uint64
-    indictor: uint64
+    mod_id: uint64
     reason: string
     time: DateTimeOffset
 }
@@ -53,8 +55,7 @@ let RE_ROLE_MENTION = Regex("<@&(\d{8,})>", RegexOptions.Compiled)
 let RE_USERNAME = Regex("([a-z0-9._]{2,32})", RegexOptions.Compiled)
 
 let npgsql (db: Npgsql.NpgsqlDataSource) (q: string) (parameters: obj seq) =
-    let cmd = new Npgsql.NpgsqlCommand(q)
-    cmd.Connection <- db.CreateConnection()
+    let cmd = db.CreateCommand q
     for v in parameters do
         let _ = cmd.Parameters.AddWithValue v
         ()
@@ -64,7 +65,7 @@ let read_rows (reader: Data.Common.DbDataReader) = task {
     let result = ResizeArray ()
     while! reader.ReadAsync() do 
         let row = ResizeArray()
-        for i in 0..reader.FieldCount do
+        for i in 0..reader.FieldCount-1 do
             row.Add (reader.GetValue i)
         result.Add (row.ToArray())
     return result.ToArray()
@@ -77,6 +78,26 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
 
     let http = new Net.Http.HttpClient()
 
+    let event_handlers = Dictionary<uint64, (obj -> Task) ResizeArray>()
+
+    member this.api = Api.Api [
+        "/fetch_report", fun ctx -> task {
+            if not(ctx.Request.Query.ContainsKey "user_id") then
+                return Results.BadRequest()
+            else
+            let ok, user_id = UInt64.TryParse (ctx.Request.Query["user_id"])
+            if not ok then
+                return Results.BadRequest()
+            else
+            let user = this.get_user user_id
+            let! report = this.fetch_user_report user
+            return Results.Ok (System.Text.Json.JsonSerializer.Serialize report)
+        }
+    ]
+
+    member this.ws_broadcast msg =
+        this.api.broadcast msg 
+
     member this.http_get (url: string) = task {
         let! response = http.GetAsync url
         if response.IsSuccessStatusCode then
@@ -84,15 +105,23 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
         else
             return Error response
     }
-        
 
-    member val wait_handlers = System.Collections.Generic.Dictionary<Pawprint.Pawprint, int -> Unit>()
+    
+    member this.add_guild_handler guild_id handler =
+        if not (event_handlers.ContainsKey guild_id) then
+            event_handlers.Add(guild_id, ResizeArray())
+        event_handlers[guild_id].Add handler 
+    member this.handle_guild_event (guild: SocketGuild, event: obj) =
+        // TODO: benchmark
+        Task.WhenAll (event_handlers[guild.Id] >>= (|>) event)
+
+    member val wait_handlers = System.Collections.Generic.Dictionary<Pawprint.Pawprint, (int * SocketMessageComponent) -> Unit>()
     member this.add_wait_handler id handler = this.wait_handlers.Add(id, handler)
     member this.try_wait_handle id index (cmpt: SocketMessageComponent) =
         if this.wait_handlers.ContainsKey id then
             let h = this.wait_handlers[id]
             let _ = this.wait_handlers.Remove id
-            h index
+            h (index, cmpt)
             let _ = cmpt.DeferAsync()
             ()
         else
@@ -141,6 +170,9 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
             failwith "For user: expected a mention, ID, or username"
 
     member this.guilds () = client.Guilds |> List.ofSeq
+    member this.configured_guilds () =
+        this.guilds()
+        |> filter (fun g -> config.ContainsKey g.Id)
 
     member this.db_create_warning (guild: SocketGuild) (mod_: SocketUser) (user: SocketUser) (level: int) (reason: string): Task<unit> = task {
         let db_date = DateTime.UtcNow
@@ -153,14 +185,26 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
         ()
     }
 
+    member this.db_delete_warning (id: int): Task = task {
+        use query = 
+            npgsql db
+                "DELETE FROM warnings WHERE id = $1"
+                [id]
+        let! _ = query.ExecuteNonQueryAsync()
+        ()
+    }
+    
+
     member this.db_get_warnings (user: SocketUser): Task<DbWarning array> = task {
-        use query = db.CreateCommand "SELECT * FROM warnings WHERE user_id = ($1) ORDER BY time"
-        let _ = query.Parameters.AddWithValue (int64 user.Id)
+        use query = 
+            npgsql db
+                "SELECT * FROM warnings WHERE user_id = ($1) ORDER BY time"
+                [int64 user.Id]
         let! reader = query.ExecuteReaderAsync()
         let! rows = read_rows reader
         return [|
             for row in rows do 
-                let id = row[0] :?> int64
+                let id = row[0] :?> int
                 let mutable db_date = row[6] :?> DateTime
                 // account for "OOPS_DATE"
                 if db_date.Year = 2020 && db_date.Month = 7 && db_date.Day = 26 then
@@ -173,8 +217,8 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
                     guild_id = uint64 (row[1] :?> int64)
                     level = row[2] :?> int
                     user_id = uint64 (row[3] :?> int64)
-                    indictor = uint64 (row[4] :?> int64)
-                    reason = row[4] :?> string
+                    mod_id = uint64 (row[4] :?> int64)
+                    reason = row[5] :?> string
                     time = db_date_utc
                 }
         |]
@@ -231,7 +275,7 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
     member this.db_remove_memelord (guild_id: uint64) (user_id: uint64) = task {
         use query = 
             npgsql db
-                "DELETE memelords WHERE guild_id = $1 AND user_id = $2"
+                "DELETE FROM memelords WHERE guild_id = $1 AND user_id = $2"
                 [int64 guild_id; int64 user_id]
         let! _ = query.ExecuteNonQueryAsync()
         ()
@@ -334,7 +378,7 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
     member private this.is_warning_expired (guild: SocketGuild) warn =
         match this.try_guild_cfg guild with
         | Some { warning_expiration_days = Some days } ->
-            warn.time > DateTimeOffset.Now - TimeSpan.FromDays (int days)
+            warn.time < DateTimeOffset.Now - TimeSpan.FromDays (int days)
         | _ ->
             true
 
@@ -347,7 +391,7 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
                 level
             ) 0 
             
-    member this.send(channel: SocketTextChannel, text: string, ?ping) = task {
+    member this.send(channel: IMessageChannel, text: string, ?ping) = task {
         let ping = ping |? false
         let! _ = channel.SendMessageAsync(
             text,
@@ -391,24 +435,27 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
                 do! this.send(channel, text, ?ping=ping)
         }
 
-    member this.wait_buttons (buttons: _ list) =
+    member this.waitable_itxn (fn: Pawprint.Pawprint -> ComponentBuilderV2 -> ComponentBuilderV2) =
         let interaction_id = Pawprint.pawprint()
-        let buttons_: IMessageComponentBuilder seq = [
-            for index, (name, style, _val)  in buttons |> Seq.indexed do
-                ButtonBuilder(name, $"{interaction_id}-{index}", style = style)
-        ]
-        let cmpt =
-            ComponentBuilderV2()
-                .WithActionRow(buttons_)
-                .Build()
+        let cmpt = (fn interaction_id (ComponentBuilderV2())).Build()
         let flag = new System.Threading.SemaphoreSlim(0, 1)
-        let mutable result = 0
-        this.add_wait_handler interaction_id (fun index ->
+        let mutable result = None
+        this.add_wait_handler interaction_id (fun (index, cmpt) ->
             let _ = flag.Release()
-            result <- index
+            result <- Some(index, cmpt)
         )
         cmpt, task {
             do! flag.WaitAsync()
-            let _, _, v = buttons[result]
-            return v
+            return result.Value
         }
+
+    member this.wait_buttons (buttons: _ list) =
+        let cmpt, index_task = 
+            fun id builder ->
+                builder.WithActionRow [
+                    for index, (name, style, _val)  in buttons |> Seq.indexed do
+                        ButtonBuilder(name, $"{id}-{index}", style = style)
+                        :> IMessageComponentBuilder
+                ]
+            |> this.waitable_itxn
+        cmpt, index_task >>= fun (i, _) -> let _, _, v = buttons[i] in v

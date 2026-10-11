@@ -15,9 +15,7 @@ let core =
 
 
     // TODO: /help
-    // TODO: /react
     // TODO: /clear, /delrange
     // TODO: /delete_from
     // TODO: /poll
-    
-    // TODO: /get_icon_url
+    // TODO: /when

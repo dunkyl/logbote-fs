@@ -7,13 +7,14 @@
 - Certain functionally has been removed to use priviledged intents more conservatively
 - Features removed (mostly for above reason):
   - Appeals (use Evil Announcer)
+  - Flairs (use onboarding)
+  - Bulk ping detection (use automod)
+  - 'auto warn'/scanning messages removed (use automod)  
   - Banner Rotater
   - Role and account-age based verification (use invite pausing)
-  - Bulk ping detection (use automod)
   - FAQAQ
   - Music and VC roles
   - The thing that pings me when you say my name sometimes
-  - Flairs (use onboarding)
   - VerySlowMode
   - YouTube
 - Core
@@ -23,23 +24,24 @@
   - Removed ?recent_reaction_removals
   - Removed ?remove_all_role
   - Removed ?kick_everyone_with_role
+  - Removed ?ageban (discord is responsible now)
   - (?quote had already been removed recently; use forwarded messages)
 - Joinlog
   - Removed invite detection (was not 100% reliable; use Discord's members page)
+  - Removed listed roles of leaving user (it was inconvenient)
 - Messagelog
   - Removed deleter detection
 - Moderation
-  - 'auto warn'/scanning messages removed (use automod)  
   - Removed time/ban penalty for leaving while in snailtime.
   - ?warn is now /warn (and /warn_nonmember)
     - /warn_nonmember takes ID or username as text 
     - use /warn_nonmember for warning without jailing
-  - Removed ?release (early end snailtime)
+  - Removed ?release (early end snailtime; just remove their role)
   - Removed ?import_warn
   - ?revoke_warn is now /revoke_warn
     - you get a dropdown to select which warning to revoke
   - Removed ?detail_warn
   - ?fetch is now /fetch
     - also includes mutual servers and account age
-  - Removed ?ban (use discord ui)
+  - ?ban is now /ban_nonmember
   - ?unban is now /unban_and_reinvite

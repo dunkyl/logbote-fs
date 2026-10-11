@@ -6,9 +6,7 @@ open Discord.WebSocket
 
 type Formats =
 
-    // static member Inline(user: SocketGuildUser) =
-    //     $"`{user.Username}` ({user.Mention})"
-    static member Inline(user: IUser) =
+    static member Username(user: IUser) =
         $"`{user.Username}` ({user.Mention})"
 
     static member DateRelative(date: DateTimeOffset) =

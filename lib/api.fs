@@ -1,0 +1,73 @@
+module Api
+
+open System
+open System.Threading
+open System.Threading.Tasks
+open type System.Text.Encoding
+open System.Security.Cryptography
+open System.Net.WebSockets
+
+open Microsoft.AspNetCore.Builder
+open Microsoft.AspNetCore.Http
+
+let ws_recieve_message (ws: WebSocket) = task {
+    let buf = Array.zeroCreate 4096 |> ArraySegment
+    use out_stream = new IO.MemoryStream()
+    let mutable more = true
+    while more do
+        let! r = ws.ReceiveAsync(buf, CancellationToken.None)
+        out_stream.Write(buf.Slice(0, r.Count))
+        more <- r.EndOfMessage
+        ()
+    return out_stream.ToArray() |> UTF8.GetString
+}
+
+type Api(endpoints) =
+    let connections = ResizeArray()
+    let server = 
+        WebApplication.CreateBuilder()
+            .Build()
+    do
+        // auth middleware
+        let allowed = IO.File.ReadAllLines "auth/api.txt" >>= UTF8.GetBytes
+        let token_is_ok (given: string) =
+            let hmac = new HMACSHA256()
+            let given_hash = hmac.ComputeHash(UTF8.GetBytes given)
+            Seq.exists (fun (t: byte array) ->
+                hmac.ComputeHash t = given_hash
+            ) allowed
+        let _ = server.Use(fun req_fn -> 
+            RequestDelegate(
+                fun http_ctx ->
+                    let ok, tok = http_ctx.Request.Headers.TryGetValue "token"
+                    if ok && token_is_ok tok[0] then
+                        req_fn.Invoke http_ctx
+                    else
+                        Results.Unauthorized().ExecuteAsync http_ctx
+            )
+        )
+        let _ = server.MapGet("/", RequestDelegate(fun r -> task {
+            let! ws = r.WebSockets.AcceptWebSocketAsync()
+            try
+                connections.Add ws
+                Log.log Log.Wskt $"Remote connected: {r.Connection.RemoteIpAddress}"
+                while ws.State = WebSocketState.Open do
+                    let! msg = ws_recieve_message ws
+                    Log.log Log.Wskt $"message from {r.Connection.RemoteIpAddress}:\n{msg}"
+            with
+            | _ -> ()
+            let _ = connections.Remove ws
+            Log.log Log.Wskt $"Remote disconnected: {r.Connection.RemoteIpAddress}"
+        }))
+        for path, handler in endpoints do
+            let _ = server.MapGet(path, RequestDelegate handler)
+            ()
+        let _ = server.StartAsync()
+        Log.log Log.Wskt $"Started server"
+        ()
+
+    member this.broadcast (msg: string) = task {
+        let data = UTF8.GetBytes msg |> ArraySegment
+        for ws in connections do
+            do! ws.SendAsync(data, WebSocketMessageType.Text, true, CancellationToken.None)
+    }

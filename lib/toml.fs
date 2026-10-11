@@ -5,6 +5,11 @@ open FSharp.Reflection
 
 open Tomlyn.Model
 
+type MissingRequiredKey (name, ty) =
+    inherit exn()
+    member val name: string
+    member val ty: Type
+
 module Util =
     let construct_list_of_t (t: Type) (items: obj list) =
         let list_t = typedefof<_ list>.MakeGenericType [| t |]
@@ -44,6 +49,11 @@ let primitive_types = Set.ofList [
 let rec is_probably_constructable_from (ty: Type) (node: obj) =
     if primitive_types.Contains ty.FullName then
         node.GetType() = ty
+        ||  match node with
+            | :? int64 ->
+                ty = typeof<int> || ty = typeof<uint64>
+            | _ -> false
+        
     else
         match node with
         | :? TomlTable as table when FSharpType.IsRecord ty ->
@@ -68,7 +78,7 @@ let rec from_toml_obj_ty (ty: Type) (node: obj) =
             FSharpValue.MakeRecord(ty, [|
                 for field in FSharpType.GetRecordFields ty do
                     if not(table.ContainsKey field.Name) then
-                        failwith $"required key {field.Name} for type {ty}"
+                        raise (MissingRequiredKey(field.Name, field.PropertyType))
                     from_toml_obj_ty field.PropertyType table[field.Name]
             |])
         else if is_generic_of<obj option> ty then

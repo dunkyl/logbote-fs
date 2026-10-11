@@ -25,10 +25,25 @@ type GuildCmdContext<'config> = {
     bot: Bote
     invocation: SocketSlashCommand
 } with
-    member this.ephemeral_reply(text: string) = task {
+    // member this.ephemeral_reply(text: string) = task {
+    //     let! _ = this.invocation.FollowupAsync(
+    //         text,
+    //         ephemeral = true,
+    //         allowedMentions = AllowedMentions.None
+    //     )
+    //     ()
+    // }
+    member this.public_followup(text: string) = task {
         let! _ = this.invocation.FollowupAsync(
             text,
-            ephemeral = true,
+            allowedMentions = AllowedMentions.None
+        )
+        ()
+    }
+    member this.public_1st(text: string, ?components) = task {
+        let! _ = this.invocation.RespondAsync(
+            text,
+            ?components=components,
             allowedMentions = AllowedMentions.None
         )
         ()

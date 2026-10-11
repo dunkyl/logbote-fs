@@ -9,11 +9,13 @@
 name = 'Kor-Azor Bookmark Club'
 can_netban = true
 lang = "es"
-joinlog = {
-    join_channel = 1230254354431217786,
-    message_channel = 1230254354431217786,
-}
 warning_expiration_days = 30
+joinlog = {
+    channel = 1230254354431217786,
+}
+messagelog = {
+    channel = 1230254354431217786
+}
 snailtime = {
     memelord_role = 1,
     snail_time_channel = 1,

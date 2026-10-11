@@ -152,11 +152,9 @@ module Slash =
                 kind = Int (min, max)
             }
             member this.from_cmd_inv cmd_inv =
-                let opt = cmd_inv.Data.Options |> Seq.find (fun o -> o.Name = name)
-                if isNull opt.Value then
-                    None
-                else
-                    Some(opt.Value :?> _)
+                cmd_inv.Data.Options 
+                |> Seq.tryFind (fun o -> o.Name = name)
+                >>= fun v -> v.Value :?> _
         
     // type TypedCommandOption<'output> (into_cmd_option) =
     //     member this.into_cmd_option(): CommandOption = into_cmd_option()

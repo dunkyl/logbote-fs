@@ -14,7 +14,27 @@
         ],
         "desc": "List the warnings, bans, and other info for a user",
         "name": "fetch",
-        "perms": "Anyone"
+        "perms": "Mods"
+      },
+      {
+        "args": [
+          {
+            "name": "user",
+            "desc": "User to fetch warnings and info for",
+            "required": true,
+            "is_first": false,
+            "is_autocompletable": false,
+            "kind": {
+              "Str": [
+                2,
+                32
+              ]
+            }
+          }
+        ],
+        "desc": "List the warnings, bans, and other info for a user",
+        "name": "fetch_nonmember",
+        "perms": "Mods"
       }
     ],
     "desc": "Reports for user joins, leaves, and updates",
@@ -26,7 +46,7 @@
         "args": [
           {
             "name": "user",
-            "desc": "User to fetch warnings and info for",
+            "desc": "User to warn",
             "required": true,
             "is_first": false,
             "is_autocompletable": false,
@@ -59,12 +79,96 @@
             }
           }
         ],
-        "desc": "Log a warning into the database.",
+        "desc": "Log a warning and apply the configured punishment.",
         "name": "warn",
-        "perms": "Anyone"
+        "perms": "Mods"
+      },
+      {
+        "args": [
+          {
+            "name": "user",
+            "desc": "User to warn (ID or username)",
+            "required": true,
+            "is_first": false,
+            "is_autocompletable": false,
+            "kind": {
+              "Str": [
+                2,
+                32
+              ]
+            }
+          },
+          {
+            "name": "severity",
+            "desc": "Amount to inrease warn level (default 1)",
+            "required": false,
+            "is_first": false,
+            "is_autocompletable": false,
+            "kind": {
+              "Int": [
+                -10,
+                10
+              ]
+            }
+          },
+          {
+            "name": "reason",
+            "desc": "Reason for warning",
+            "required": true,
+            "is_first": false,
+            "is_autocompletable": false,
+            "kind": {
+              "Str": [
+                3,
+                300
+              ]
+            }
+          }
+        ],
+        "desc": "Log a warning for users outside the server.",
+        "name": "warn_nonmember",
+        "perms": "Mods"
+      },
+      {
+        "args": [
+          {
+            "name": "user",
+            "desc": "User to ban (ID or username)",
+            "required": true,
+            "is_first": false,
+            "is_autocompletable": false,
+            "kind": {
+              "Str": [
+                2,
+                32
+              ]
+            }
+          },
+          {
+            "name": "reason",
+            "desc": "Reason for ban",
+            "required": true,
+            "is_first": false,
+            "is_autocompletable": false,
+            "kind": {
+              "Str": [
+                3,
+                512
+              ]
+            }
+          }
+        ],
+        "desc": "Ban a user who maybe isn't in the server",
+        "name": "ban_nonmember",
+        "perms": "Mods"
       }
     ],
     "desc": "Keep track of infractions by users, and apply configured punishments.",
     "name": "Snailtime"
+  },
+  {
+    "commands": [],
+    "desc": "Keep track of deleted and edited messages.",
+    "name": "Messagelog"
   }
 ]

@@ -23,7 +23,7 @@ let messagelog =
         else
             
         let log = String.concat "\n" [
-            $"🈲 {Formats.Inline msg.Author} in <#{msg.Channel.Id}>"
+            $"🈲 {Formats.Username msg.Author} in <#{msg.Channel.Id}>"
             for line in msg.Content.Split '\n' do
                 "> " + line
             match msg.Attachments |> List.ofSeq with
@@ -61,7 +61,7 @@ let messagelog =
         let after = trim_end (trim_start new_)
 
         let log = String.concat "\n" [
-            $"🚼 {Formats.Inline msg.Author} in <#{msg.Channel.Id}>"
+            $"🚼 {Formats.Username msg.Author} in <#{msg.Channel.Id}>"
             for line in before.Split '\n' do
                 "> " + line
             "-# ↓"
