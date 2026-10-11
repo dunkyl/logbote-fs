@@ -28,7 +28,8 @@ type ModerationConfig = {
 let snail_message lang mention is_returning reason length =
     
     match lang with
-    | "en" ->
+    | None
+    | Some "en" ->
         let length_str = Formats.Minutes length
         if is_returning then
             $"Welcome back, {mention}...\n"
@@ -38,7 +39,7 @@ let snail_message lang mention is_returning reason length =
         + $"To be let out, **respond in this channel** and wait {length_str}.\n"
         + "If you continue to break rules in here, you will be banned immediately.\n"
         + "If you leave the server during this timeframe, you will have to restart when you return."
-    | "es" ->
+    | Some "es" ->
         let length_str =
             if length = 60 then
                 "1 hora"
@@ -59,25 +60,25 @@ let snail_message lang mention is_returning reason length =
 
 let release_tasks = System.Collections.Generic.Dictionary<(uint64 * uint64), (CancellationTokenSource * Task)>()
 
-let release_memelord (bot: LGBT) (role_id) (guild_id) (user_id) = task {
+let release_memelord (bot: LGBT) (channel: uint64) (role_id) (guild_id) (user_id) = task {
     do! bot.db_remove_memelord guild_id user_id
-    let guild = bot.get_guild guild_id
-    match guild.GetUser user_id with
-    | null -> ()
-    | user ->
-        if user.Roles |> Seq.exists (fun r -> r.Id = role_id) then
+    match! bot.get_member_async guild_id user_id with
+    | None -> ()
+    | Some user ->
+        if user.RoleIds |> Seq.contains role_id then
             do! user.RemoveRoleAsync role_id
+            do! bot.send(channel, $"Released {Formats.Username user}")
 }
 
-let start_release_task (bot: LGBT) (role_id) (guild_id) (user_id) release_at =
+let start_release_task (bot: LGBT) channel (role_id) (guild_id) (user_id) release_at =
     let cancel = new CancellationTokenSource()
     release_tasks.Add(
         (guild_id, user_id),
         (cancel, task {
-            Log.log Log.Info $"Start memelord session:\n{(guild_id, user_id)}"
+            Log.log Log.Info $"Start memelord session:\n{(guild_id, user_id)} ending at {release_at}"
             do! Task.Delay(release_at - DateTimeOffset.Now, cancel.Token)
             Log.log Log.Info $"End memelord session:\n{(guild_id, user_id)}"
-            do! release_memelord bot role_id guild_id user_id
+            do! release_memelord bot channel role_id guild_id user_id
             let _ = release_tasks.Remove((guild_id, user_id))
             ()
         })
@@ -90,8 +91,8 @@ let jail_member skip_role (ctx: GenericContext<ModerationConfig>) (user: SocketG
     do! ctx.bot.send(ctx.cfg.snail_time_channel, msg, ping=true)
     if not (isNull user.VoiceChannel) then
         do! user.ModifyAsync (fun u -> u.Channel <- Optional.Create null)
-    let release_at = DateTimeOffset.Now + TimeSpan.FromMinutes(int64 len)
-    start_release_task ctx.bot ctx.cfg.memelord_role ctx.guild.Id user.Id release_at
+    // let release_at = DateTimeOffset.Now + TimeSpan.FromMinutes(int64 len)
+    // start_release_task ctx.bot ctx.cfg.snail_time_channel ctx.cfg.memelord_role ctx.guild.Id user.Id release_at
     // TODO: suspended flairs?
 }
 
@@ -122,7 +123,7 @@ let apply_punishment (ctx: GuildCmdContext<_>) (user: SocketGuildUser) (punishme
         do! user.BanAsync(reason = "Accumulation of warnings.")
 }
 
-let confirm_new_level (ctx: GuildCmdContext<_>) (user) (severity) = task {
+let confirm_new_level (ctx: GuildCmdContext<_>) (user: IUser) (severity) = task {
     let! warns = ctx.bot.user_warnings_for_guild ctx.guild user
     let new_level = warns.level + severity
     
@@ -131,8 +132,8 @@ let confirm_new_level (ctx: GuildCmdContext<_>) (user) (severity) = task {
             "Cancel", ButtonStyle.Primary, false
             "Continue", ButtonStyle.Danger, true
         ]
-        do! ctx.public_1st(
-            $"That would put their warning level below 0, at {new_level}. Are you sure you want to conintue?",
+        do! ctx.public_followup(
+            $"That would put their warning level below 0, at {new_level}. Are you sure you want to continue?",
             components = buttons
         )
         
@@ -143,7 +144,7 @@ let confirm_new_level (ctx: GuildCmdContext<_>) (user) (severity) = task {
     return new_level
 }
 
-let warn_common (ctx: GuildCmdContext<_>) user severity reason = task {
+let warn_common (ctx: GuildCmdContext<_>) (user: IUser) severity reason = task {
 
     do! ctx.invocation.DeferAsync( ephemeral = false )
     
@@ -166,7 +167,7 @@ let warn_common (ctx: GuildCmdContext<_>) user severity reason = task {
         | Some Ban -> 
             "🖨️ Ban!"
         + if severity <= 0 then " (not applied)" else ""
-    do! ctx.public_1st $"{Formats.Username user}: {new_level} - {pun_str}"
+    do! ctx.public_followup $"{Formats.Username user}: {new_level} - {pun_str}"
 
     return punishment
 }
@@ -183,19 +184,18 @@ let moderation =
     fun ctx (GuildReady) -> task {
         let! memelords = ctx.bot.db_get_guild_memelords ctx.guild
         Log.log Log.Info $"{memelords.Length} memelord sessions in {ctx.bot.nice_guild_name ctx.guild}"
-
-        
         for memelord in memelords do
             match memelord.release_at with
             | Some time when time < DateTimeOffset.Now -> // finished
                 Log.log_nest 1 Log.Info $"Memelord finish since last run:\n{memelord}"
-                do! release_memelord ctx.bot ctx.cfg.memelord_role memelord.guild_id memelord.user_id
-            | Some _ when isNull (ctx.guild.GetUser memelord.user_id) -> // left before end?
-                Log.log_nest 1 Log.Info $"Memelord left since last run:\n{memelord}"
-                do! ctx.bot.db_reset_memelord_to_pending ctx.guild memelord.user_id
-            | Some time -> // still during punishment
-                Log.log_nest 1 Log.Info $"Continuing memelord session:\n{memelord}"
-                start_release_task ctx.bot ctx.cfg.memelord_role memelord.guild_id memelord.user_id time
+                do! release_memelord ctx.bot ctx.cfg.snail_time_channel ctx.cfg.memelord_role memelord.guild_id memelord.user_id
+            | Some time  -> // left before end?
+                let! member_ = ctx.bot.get_member_async ctx.guild.Id memelord.user_id
+                if member_.IsNone then
+                    Log.log_nest 1 Log.Info $"Memelord left since last run:\n{memelord}"
+                    do! ctx.bot.db_reset_memelord_to_pending ctx.guild memelord.user_id
+                else
+                    start_release_task ctx.bot ctx.cfg.snail_time_channel ctx.cfg.memelord_role memelord.guild_id memelord.user_id time
             | _ -> () // pending memelords
     }
 
@@ -229,7 +229,7 @@ let moderation =
             | Some memelord when memelord.release_at.IsNone ->  // pending memelord
                 do! ctx.bot.db_start_memelord memelord
                 let release_at = DateTimeOffset.Now + TimeSpan.FromMinutes(int64 memelord.length)
-                start_release_task ctx.bot ctx.cfg.memelord_role memelord.guild_id memelord.user_id release_at
+                start_release_task ctx.bot ctx.cfg.snail_time_channel ctx.cfg.memelord_role memelord.guild_id memelord.user_id release_at
             | _ -> ()
        
     }
@@ -266,7 +266,7 @@ let moderation =
         .arg(Arg.text "reason" "Reason for warning" 3 300)
         .fn(fun ctx user_str severity reason -> task {
             let severity = int (severity |? 1L)
-            let user = ctx.bot.parse_user user_str
+            let! user = ctx.bot.parse_user user_str
 
             let! _ = warn_common ctx user severity reason
             ()
@@ -281,11 +281,11 @@ let moderation =
             // make dropdowns
             let cmpt, itxn_task = 
                 ctx.bot.waitable_itxn(fun id builder ->
-                    builder.AddComponents [|
-                        for i, w in Seq.indexed warns do
-                            SelectMenuBuilder($"{id}-0").AddOption(
+                    builder.WithActionRow [|
+                        SelectMenuBuilder($"{id}-0").WithOptions (System.Collections.Generic.List [
+                            for i, w in Seq.indexed warns do
                                 SelectMenuOptionBuilder($"{w.level} - {w.reason}", $"{i}")
-                            ) :> IMessageComponentBuilder
+                        ]) :> IMessageComponentBuilder
                     |]
                 )
             let! _ = ctx.public_1st(
@@ -294,7 +294,7 @@ let moderation =
             )
             let! _, cmpt_result = itxn_task
 
-            let warning = warns[Int32.Parse cmpt_result.Data.Value]
+            let warning = warns[cmpt_result.Data.Values |> Seq.head |> Int32.Parse]
 
             do! ctx.bot.db_delete_warning warning.id
 
@@ -307,23 +307,22 @@ let moderation =
         .arg(Arg.user "user" "User to ban")
         .arg(Arg.text "reason" "Reason for ban" 3 512)
         .fn(fun ctx user reason -> task {
-            let ok =
-                try
-                    let! _ = user.SendMessageAsync(
-                        String.concat "\n" [
-                            $"You have been banned from **{ctx.guild}** with the following reason:"
-                            $"> {reason}"
-                            "(Do not reply to this DM, it isn't read)"
-                            match ctx.cfg.appeal_link with 
-                            | None -> ()
-                            | Some link ->
-                                $"After taking some time to reflect on your actions, appeal your ban here: <{link}>"
-                            
-                        ]
-                    )
-                    true
-                with
-                | :? Discord.Net.HttpException -> false
+            let mutable ok = false
+            try
+                let! _ = user.SendMessageAsync(
+                    String.concat "\n" [
+                        $"You have been banned from **{ctx.guild}** with the following reason:"
+                        $"> {reason}"
+                        "(Do not reply to this DM, it isn't read)"
+                        match ctx.cfg.appeal_link with 
+                        | None -> ()
+                        | Some link ->
+                            $"After taking some time to reflect on your actions, appeal your ban here: <{link}>"
+                    ]
+                )
+                ok <- true
+            with
+            | :? Discord.Net.HttpException -> ()
             do! ctx.guild.AddBanAsync(user, reason = reason)
 
             if ok then
@@ -337,7 +336,7 @@ let moderation =
         .arg(Arg.text "user" "User to ban (ID or username)" 2 32)
         .arg(Arg.text "reason" "Reason for ban" 3 512)
         .fn(fun ctx user_str reason -> task {
-            let user = ctx.bot.parse_user user_str
+            let! user = ctx.bot.parse_user user_str
                     
             do! ctx.guild.AddBanAsync(user, reason = reason)
         })
@@ -346,12 +345,27 @@ let moderation =
         .required_permission(GuildPermission.BanMembers)
         .arg(Arg.text "user" "User to ban (ID or username)" 2 32)
         .fn(fun ctx user_str -> task {
-            let user = ctx.bot.parse_user user_str
+            let! user = ctx.bot.parse_user user_str
 
-            let! _ = ctx.guild.RemoveBanAsync user.Id
+            let mutual = 
+                match user with
+                | :? SocketUser as u -> u.MutualGuilds.Count
+                | _ -> 0
+
+            try
+                let! _ = ctx.guild.RemoveBanAsync user.Id
+                ()
+            with
+            | :? Discord.Net.HttpException as e ->
+                match Option.ofNullable e.DiscordCode with
+                | Some DiscordErrorCode.UnknownBan -> 
+                    do! ctx.public_1st $"❌ {Formats.Username user}: wasn't banned?"
+                | _ -> 
+                    do! ctx.public_1st $"❌ failed to unnban {Formats.Username user}."
+                return ()
 
             let! sent_invite = task {
-                if user.MutualGuilds.Count > 0 then
+                if mutual > 0 then
                     let! invite = (ctx.guild.TextChannels |> Seq.head).CreateInviteAsync(
                         maxAge = 24*60*6,
                         maxUses = 1,

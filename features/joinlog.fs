@@ -14,8 +14,12 @@ type JoinlogConfig = {
     channel: uint64 // text channel
 }
 
-let mutual_guild_advisory (bot: LGBT) this_guild (user: SocketUser) list_all  =
-    match user.MutualGuilds |> List.ofSeq with
+let mutual_guild_advisory (bot: LGBT) this_guild (user: IUser) list_all  =
+    let mutual =
+        match user with
+        | :? SocketUser as u -> u.MutualGuilds |> List.ofSeq
+        | _ -> []
+    match mutual with
     | [] -> "🚷 Does not share *any* servers."
     | [_] -> "🔰 Only shares this server."
     | many ->
@@ -27,7 +31,7 @@ let mutual_guild_advisory (bot: LGBT) this_guild (user: SocketUser) list_all  =
         else 
             $"💱 Also in {rest_names[0]} and {rest_names.Length - 1}"
 
-let fetch_common (ctx: GuildCmdContext<_>) user = task {
+let fetch_common (ctx: GuildCmdContext<_>) (user: IUser) = task {
     let! report = ctx.bot.fetch_user_report user
 
     let msg = String.concat "\n" [
@@ -144,7 +148,7 @@ let joinlog =
         .required_permission(GuildPermission.BanMembers)
         .arg(Arg.text "user" "User to fetch warnings and info for" 2 32)
         .fn(fun ctx user_str -> task {
-            let user = ctx.bot.parse_user user_str
+            let! user = ctx.bot.parse_user user_str
             do! fetch_common ctx user
         })
     

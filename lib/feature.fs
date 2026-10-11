@@ -32,9 +32,10 @@ type GuildCmdContext<'config> = {
     //     )
     //     ()
     // }
-    member this.public_followup(text: string) = task {
+    member this.public_followup(text: string, ?components) = task {
         let! _ = this.invocation.FollowupAsync(
             text,
+            ?components=components,
             allowedMentions = AllowedMentions.None
         )
         ()
@@ -95,6 +96,7 @@ type IGuildFeature =
     abstract member commands: IGuildCommand list
     abstract member handle_event: LGBT -> SocketGuild -> obj -> obj -> Task
 
+// TODO: rename because discord has a feature called guild features
 type GuildFeature<'config> = {
     name: string
     desc: string
@@ -261,7 +263,7 @@ let setup_guild (bote: LGBT) (features: IGuildFeature list) (guild: SocketGuild)
                 with
                 | :? Toml.MissingRequiredKey as e ->
                     Log.log Log.Errr (
-                        $"Configuration for {feature.name}"
+                        $"Configuration for {feature.name}:\n"
                         + $"Missing key '{e.name}' of type {e.ty}"
                     )
                     raise e
@@ -292,7 +294,7 @@ let setup_guild (bote: LGBT) (features: IGuildFeature list) (guild: SocketGuild)
             log_nest 1 Cmnd $"Command to update: {existing.name}"
             dirty <- true
         | Some _ ->
-            log_nest 1 Cmnd $"Command to keep: {existing.name}"
+            () // log_nest 1 Cmnd $"Command to keep: {existing.name}"
     for new_cmd in new_commands do
         match existing_cmds |> Seq.tryFind (fun c -> c.name = new_cmd.name) with
         | None ->

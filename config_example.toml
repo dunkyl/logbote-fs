@@ -10,19 +10,16 @@ name = 'Kor-Azor Bookmark Club'
 can_netban = true
 lang = "es"
 warning_expiration_days = 30
-joinlog = {
-    channel = 1230254354431217786,
-}
-messagelog = {
-    channel = 1230254354431217786
-}
-snailtime = {
-    memelord_role = 1,
-    snail_time_channel = 1,
+joinlog = { channel = 1230254354431217786 }
+messagelog = { channel = 1230254354431217786 }
+moderation = {
+    memelord_role = 1558724410045894676,
+    snail_time_channel = 1230254354431217786,
     snail_time_name = "Snail Time",
     levels = {
         3 = 60,
         4 = 720,
         5 = "ban"
-    }
+    },
+    appeal_link = "test link"
 }

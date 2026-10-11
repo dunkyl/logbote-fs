@@ -15,14 +15,15 @@ type GuildConfig_ = GuildConfig_ of Logbote.GuildConfig
 type ConfigSchema = Map<uint64, {|
     name: string
     can_netban: bool
-    lang: string
-    joinlog: Features.Joinlog.JoinlogConfig
-    snailtime: Features.Moderation.ModerationConfig
-    messagelog: Features.Messagelog.MessagelogConfig
+    lang: string option
     warning_expiration_days: int64 option
+    joinlog: Features.Joinlog.JoinlogConfig option
+    messagelog: Features.Messagelog.MessagelogConfig option
+    moderation: Features.Moderation.ModerationConfig option
 |}>
 
 task {
+    let startup_timer = System.Diagnostics.Stopwatch.StartNew() 
     let col = [fg_8b 220; fg_8b 148; fg_8b 80; fg_8b 111; fg_8b 141; fg_8b 177; fg_8b 213; fg.bl; fg.lt.wt]
     printfn $".. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .."
     printfn $": {col[0]} ▐▙ {col[1]}      {col[2]}      {col[3]}▗▖   {col[4]}     {col[5]}     {col[6]}        {col[7]}         {col[8]}              {fg.rst}:"
@@ -78,13 +79,14 @@ task {
             ||| GatewayIntents.Guilds
             ||| GatewayIntents.MessageContent
             ||| GatewayIntents.DirectMessages
-        )
+        ),
+        AlwaysDownloadUsers = true,
+        MessageCacheSize = 10_000
     ))
     
     let config_toml: Tomlyn.Model.TomlTable = Tomlyn.TomlSerializer.Deserialize(IO.File.ReadAllText "config.toml")
 
     let config: Logbote.BotConfig = Toml.from_toml_obj config_toml 
-
 
     let db_conn = (IO.File.ReadAllLines "./auth/db.txt")[0]
     try 
@@ -222,7 +224,7 @@ task {
                 recent_bans.RemoveAt 0
             log Evnt $"[🖨️] Ban: {guild} {user}"
             let! ban = guild.GetBanAsync user.Id
-            if ban.Reason.StartsWith "NetBan - " then
+            if (ban.Reason |> null_as_option |? "").StartsWith "NetBan - " then
                 () // reported by /netban
             else
             do! logbote.handle_guild_event (guild, Wrap.Events.Ban(user, ban.Reason, Wrap.Events.BanMetadata.RegularBan))
@@ -306,6 +308,9 @@ task {
             )
         
     do! client.LoginAsync(TokenType.Bot, (IO.File.ReadAllLines "./auth/token.txt")[0])
+
+    log Lgbt $"Starup done in {startup_timer.ElapsedMilliseconds}ms"
+    
     do! client.StartAsync()
 
     do! Task.Delay -1

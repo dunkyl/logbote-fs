@@ -78,8 +78,13 @@ let rec from_toml_obj_ty (ty: Type) (node: obj) =
             FSharpValue.MakeRecord(ty, [|
                 for field in FSharpType.GetRecordFields ty do
                     if not(table.ContainsKey field.Name) then
-                        raise (MissingRequiredKey(field.Name, field.PropertyType))
-                    from_toml_obj_ty field.PropertyType table[field.Name]
+                        if is_generic_of<obj option> field.PropertyType then
+                            let none_case = FSharpType.GetUnionCases field.PropertyType |> Seq.find (fun c -> c.Name = "None")
+                            FSharpValue.MakeUnion(none_case, [||])
+                        else
+                            raise (MissingRequiredKey(field.Name, field.PropertyType))
+                    else
+                        from_toml_obj_ty field.PropertyType table[field.Name]
             |])
         else if is_generic_of<obj option> ty then
             if isNull node then

@@ -15,6 +15,7 @@ let messagelog =
         "Messagelog" 
         "Keep track of deleted and edited messages." {
     GatewayIntents.GuildMessages
+    GatewayIntents.MessageContent
 
     fun ctx (MessageDeleted msg) -> task {
 
@@ -40,6 +41,10 @@ let messagelog =
     }
     
     fun ctx (MessageEdited(old, msg)) -> task {
+        if msg.Author.IsBot then
+            ()
+        else
+            
         let new_ = msg.Content
         let EDIT_TRIM_PADDING = 30
         let first_diff_idx = 

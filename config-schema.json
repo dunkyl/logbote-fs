@@ -32,12 +32,12 @@
                         "channel"
                     ]
                 },
-                "name": {
-                    "type": "string"
-                },
-                "snailtime": {
+                "moderation": {
                     "type": "object",
                     "properties": {
+                        "appeal_link": {
+                            "type": "string"
+                        },
                         "levels": {
                             "type": "object",
                             "patternProperties": {
@@ -72,17 +72,16 @@
                         "levels"
                     ]
                 },
+                "name": {
+                    "type": "string"
+                },
                 "warning_expiration_days": {
                     "type": "number"
                 }
             },
             "required": [
                 "can_netban",
-                "joinlog",
-                "lang",
-                "messagelog",
-                "name",
-                "snailtime"
+                "name"
             ]
         }
     },

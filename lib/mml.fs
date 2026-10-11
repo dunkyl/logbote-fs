@@ -155,6 +155,6 @@ module ActivePatterns =
     let (|Matches|_|) (re: Regex) input =
         let m = re.Match input
         if m.Success then
-            Some (m.Groups >>= _.Value |> List.ofSeq)
+            Some (m.Groups >>= _.Value |> skip_first |> List.ofSeq)
         else
             None

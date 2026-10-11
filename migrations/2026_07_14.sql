@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS warnings(
     user_id     BIGINT NOT NULL,
     mod_id      BIGINT NOT NULL,
     reason      TEXT NOT NULL,
-    time        TIMESTAMP NOT NULL,
+    time        TIMESTAMP WITH TIME ZONE NOT NULL,
     
     PRIMARY KEY (id)
 );
@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS memelords(
     user_id     BIGINT NOT NULL,
     length      INTEGER NOT NULL,
     reason      TEXT NOT NULL,
-    release_at  TIMESTAMP,
+    release_at  TIMESTAMP WITH TIME ZONE,
     
     PRIMARY KEY (guild_id, user_id)
 );

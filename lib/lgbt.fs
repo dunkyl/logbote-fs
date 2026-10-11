@@ -12,11 +12,12 @@ open Discord.WebSocket
 open Log
 
 type CancelledCommandError () = inherit exn()
+type UserCommandError (msg: string) = inherit exn(msg) with member val msg = msg
 
 type GuildConfig = {
     name: string
     can_netban: bool
-    lang: string
+    lang: string option
     warning_expiration_days: int64 option
 }
 
@@ -35,10 +36,9 @@ type DbMemelord = {
         length = row[2] :?> int
         reason = row[3] :?> string
         release_at = (
-            if isNull (row[4]) then
-                None
-            else
-                Some ( DateTimeOffset(row[4] :?> DateTime, TimeSpan.Zero) )
+            match row[4] with
+            | :? System.DBNull -> None
+            | _ -> Some ( DateTimeOffset(row[4] :?> DateTime, TimeSpan.Zero) )
         )
     }
 
@@ -94,7 +94,7 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
             if not ok then
                 return Results.BadRequest()
             else
-            let user = this.get_user user_id
+            let! user = this.get_user user_id
             let! report = this.fetch_user_report user
             return Results.Ok (System.Text.Json.JsonSerializer.Serialize report)
         }
@@ -144,12 +144,20 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
                                 allowedMentions = AllowedMentions.None
                             )
                             ()
+                        | :? UserCommandError as e ->
+                            Log.log Log.Cmnd $"command user error\n{cmd_inv.CommandName}"
+                            let! _ = cmd_inv.FollowupAsync(
+                                $"❌ Error: {e.msg}",
+                                ephemeral = true,
+                                allowedMentions = AllowedMentions.None
+                            )
+                            ()
                         | e ->
                             Log.log Log.Errr $"error running command\n{e}"
                             let! _ = cmd_inv.FollowupAsync(
-                                "❌ Error running command. @dunkyl has been notified.",
+                                "❌ Error running command. <@243147633021943818> has been notified.",
                                 ephemeral = true,
-                                allowedMentions = AllowedMentions.None
+                                allowedMentions = AllowedMentions.All
                             )
                             ()
                     }
@@ -200,35 +208,40 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
         client.GetGuild id
         |> null_as_option
         |?! exn $"Guild with ID {id} not found"
-    member this.get_user (id: uint64): SocketUser = 
-        client.GetUser id
-        |> null_as_option
-        |?! exn $"User with ID {id} not found"
+    member this.get_user (id: uint64): Task<IUser> = task {
+        match client.GetUser id with
+        | null ->
+            let! u = client.GetUserAsync id
+            return null_as_option u |?! exn $"User with ID {id} not found"
+        | user -> return user
+    }
+        
     member this.try_find_user_named (username: string) =
         client.Guilds
         >>= _.Users
         |> Seq.concat
         |> Seq.tryFind (fun u -> u.Username = username)
 
-    member this.parse_user user_str: SocketUser =
+    member this.parse_user user_str: Task<IUser> = task {
         match user_str with
         | Matches RE_ID [id]
         | Matches RE_USER_MENTION [id] ->
             let id = UInt64.Parse id
-            this.get_user id
+            return! this.get_user id
         | Matches RE_USERNAME [username] ->
-            this.try_find_user_named username
-            |> _.expect($"Failed to find any user with username {username}")
+            return this.try_find_user_named username
+            |?! UserCommandError $"Failed to find any user with username {username}"
             :> _
         | _ ->
-            failwith "For user: expected a mention, ID, or username"
+            return raise(UserCommandError "For user: expected a mention, ID, or username")
+    }
 
     member this.guilds () = client.Guilds |> List.ofSeq
     member this.configured_guilds () =
         this.guilds()
         |> filter (fun g -> config.ContainsKey g.Id)
 
-    member this.db_create_warning (guild: SocketGuild) (mod_: SocketUser) (user: SocketUser) (level: int) (reason: string): Task<unit> = task {
+    member this.db_create_warning (guild: SocketGuild) (mod_: SocketUser) (user: IUser) (level: int) (reason: string): Task<unit> = task {
         let db_date = DateTime.UtcNow
         use query =
             npgsql db
@@ -249,13 +262,15 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
     }
     
 
-    member this.db_get_warnings (user: SocketUser): Task<DbWarning array> = task {
+    member this.db_get_warnings (user: IUser): Task<DbWarning array> = task {
+        let timer = System.Diagnostics.Stopwatch.StartNew()
         use query = 
             npgsql db
                 "SELECT * FROM warnings WHERE user_id = ($1) ORDER BY time"
                 [int64 user.Id]
         let! reader = query.ExecuteReaderAsync()
         let! rows = read_rows reader
+        printfn $"db get warns in {timer.ElapsedMilliseconds}ms"
         return [|
             for row in rows do 
                 let id = row[0] :?> int
@@ -321,9 +336,19 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
         use query = 
             npgsql db
                 "UPDATE memelords SET release_at = $1 WHERE guild_id = $2 AND user_id = $3"
-                [null; int64 guild.Id; int64 user_id]
+                [System.DBNull.Value; int64 guild.Id; int64 user_id]
         let! _ = query.ExecuteNonQueryAsync()
         ()
+    }
+
+    member this.get_member_async  (guild_id: uint64) (user_id: uint64) = task {
+        let guild = this.get_guild guild_id
+        match guild.GetUser user_id with
+        | null ->
+            let! member_ = (guild  :> IGuild).GetUserAsync user_id
+            return member_ |> null_as_option
+        | user ->
+            return Some user
     }
 
     member this.db_remove_memelord (guild_id: uint64) (user_id: uint64) = task {
@@ -338,7 +363,7 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
     
 
     // returns only guilds were at least one warning is present, though it may be expired.
-    member this.user_warnings_by_guild (user: SocketUser) = task { 
+    member this.user_warnings_by_guild (user: IUser) = task { 
         let! warns = this.db_get_warnings user
         return [
             for guild_id, warns in warns |> Seq.groupBy _.guild_id do
@@ -350,7 +375,7 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
         ]
     }
 
-    member this.user_warnings_for_guild (guild: SocketGuild) (user: SocketUser) = task { 
+    member this.user_warnings_for_guild (guild: SocketGuild) (user: IUser) = task { 
         let! warns = this.db_get_warnings user >>= filter (fun w -> w.guild_id = guild.Id)
         return {| 
             level = this.sum_guild_warning_level(guild, warns)
@@ -358,10 +383,10 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
         |}
     }
 
-    member this.bans_by_guild (user: SocketUser) = task {
+    member this.bans_by_guild (user: IUser) = task {
         let! bans =
             this.guilds()
-            |> filter (fun guild -> not (Seq.contains guild user.MutualGuilds))
+            // |> filter (fun guild -> not (Seq.contains guild user.MutualGuilds))
             >>= fun guild -> task { 
                 let! ban = guild.GetBanAsync user 
                 return guild, ban
@@ -371,7 +396,7 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
         |> filter (fun (_, ban) -> not(isNull ban))
     }
     
-    member this.fetch_user_report (user: SocketUser) = task {
+    member this.fetch_user_report (user: IUser) = task {
         let! bans = this.bans_by_guild user
         let! warnings = this.user_warnings_by_guild user
         let bans_by_guild_id = Map.ofList [ for k, v in bans do k.Id, v ]
@@ -397,16 +422,22 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
 
             let mutable is_netban = false
             let mutable is_ageban = false
-            match guild_ban with
-            | None -> ()
-            | Some ban ->
-                if ban.Reason.ToLowerInvariant().Replace(" ", "").Contains "netban" then
-                    is_netban <- true
-                    is_netbanned <- true
-                    netban_reason <- Some( ban.Reason.Split("an ", 1).[1].[3..] )
-                else if ban.Reason = "Under 13" then
-                    is_ageban <- true
-                    is_agebanned <- true
+
+            let ban_reason =
+                match guild_ban with
+                | None -> None
+                | Some ban ->
+                    let reason = ban.Reason |> null_as_option |? ""
+                    if reason.ToLowerInvariant().Replace(" ", "").Contains "netban" then
+                        is_netban <- true
+                        is_netbanned <- true
+                        netban_reason <- Some( reason.Split("an ", 1).[1].[3..] )
+                    else if reason = "Under 13" then
+                        is_ageban <- true
+                        is_agebanned <- true
+    
+                    ban.Reason |> null_as_option
+                
 
             if guild_ban.IsSome || warning_reports.Count > 0 then
                 guild_reports.Add {|
@@ -416,7 +447,7 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
                     is_banned = guild_ban.IsSome
                     is_netban = is_netban
                     is_ageban = is_ageban
-                    ban_reason = guild_ban >>= _.Reason
+                    ban_reason = ban_reason
                     warning_level = guild_warnings.level
                     warnings = warning_reports
                 |}
@@ -439,7 +470,7 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
     member private this.sum_guild_warning_level (guild: SocketGuild, warns) =
         warns
         |> Seq.fold (fun level warn -> 
-            if this.is_warning_expired guild warn then
+            if not (this.is_warning_expired guild warn) then
                 max 0 (level + warn.level)
             else 
                 level

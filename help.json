@@ -133,6 +133,49 @@
         "args": [
           {
             "name": "user",
+            "desc": "User to remove a warning from",
+            "required": true,
+            "is_first": false,
+            "is_autocompletable": false,
+            "kind": "User"
+          }
+        ],
+        "desc": "Remove a previous warning completely.",
+        "name": "revoke_warn",
+        "perms": "Mods"
+      },
+      {
+        "args": [
+          {
+            "name": "user",
+            "desc": "User to ban",
+            "required": true,
+            "is_first": false,
+            "is_autocompletable": false,
+            "kind": "User"
+          },
+          {
+            "name": "reason",
+            "desc": "Reason for ban",
+            "required": true,
+            "is_first": false,
+            "is_autocompletable": false,
+            "kind": {
+              "Str": [
+                3,
+                512
+              ]
+            }
+          }
+        ],
+        "desc": "Ban a user and DM them the reason",
+        "name": "ban_and_notify",
+        "perms": "Mods"
+      },
+      {
+        "args": [
+          {
+            "name": "user",
             "desc": "User to ban (ID or username)",
             "required": true,
             "is_first": false,
@@ -161,10 +204,86 @@
         "desc": "Ban a user who maybe isn't in the server",
         "name": "ban_nonmember",
         "perms": "Mods"
+      },
+      {
+        "args": [
+          {
+            "name": "user",
+            "desc": "User to ban (ID or username)",
+            "required": true,
+            "is_first": false,
+            "is_autocompletable": false,
+            "kind": {
+              "Str": [
+                2,
+                32
+              ]
+            }
+          }
+        ],
+        "desc": "Unban a user and try to invite them back",
+        "name": "unban_and_reinvite",
+        "perms": "Mods"
+      },
+      {
+        "args": [
+          {
+            "name": "user",
+            "desc": "User to ban everywhere",
+            "required": true,
+            "is_first": false,
+            "is_autocompletable": false,
+            "kind": "User"
+          },
+          {
+            "name": "reason",
+            "desc": "Reason for ban",
+            "required": true,
+            "is_first": false,
+            "is_autocompletable": false,
+            "kind": {
+              "Str": [
+                3,
+                512
+              ]
+            }
+          }
+        ],
+        "desc": "Ban a user from every Logbote server!! Use sparingly, on raiders or exceptional cases.",
+        "name": "netban",
+        "perms": "Mods"
+      },
+      {
+        "args": [
+          {
+            "name": "user",
+            "desc": "User to unban everywhere",
+            "required": true,
+            "is_first": false,
+            "is_autocompletable": false,
+            "kind": "User"
+          },
+          {
+            "name": "reason",
+            "desc": "Reason for ban",
+            "required": true,
+            "is_first": false,
+            "is_autocompletable": false,
+            "kind": {
+              "Str": [
+                3,
+                512
+              ]
+            }
+          }
+        ],
+        "desc": "unban a user from every server they were netbanned from",
+        "name": "unnetban",
+        "perms": "Mods"
       }
     ],
     "desc": "Keep track of infractions by users, and apply configured punishments.",
-    "name": "Snailtime"
+    "name": "Moderation"
   },
   {
     "commands": [],

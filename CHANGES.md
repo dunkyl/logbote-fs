@@ -25,6 +25,7 @@
   - Removed ?remove_all_role
   - Removed ?kick_everyone_with_role
   - Removed ?ageban (discord is responsible now)
+  - Removed ?help (slash commands are listable/searchable)
   - (?quote had already been removed recently; use forwarded messages)
 - Joinlog
   - Removed invite detection (was not 100% reliable; use Discord's members page)
