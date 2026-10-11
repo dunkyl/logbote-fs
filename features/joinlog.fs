@@ -134,8 +134,18 @@ let joinlog =
     fun { bot = bot; cfg = cfg } (Leave user) ->
         bot.send(cfg.channel, $"🟥 {Formats.Username user} left.")
         
-    fun { bot = bot; cfg = cfg } (Unban user) ->
-        bot.send(cfg.channel, $"🈚 {Formats.Username user} was unbanned.")
+    fun { bot = bot; cfg = cfg; guild = guild } (Unban user) -> task {
+        do! bot.send(cfg.channel, $"🈚 {Formats.Username user} was unbanned.")
+        do! bot.ws_broadcast (
+            {|
+                action = "unban"
+                user = user.Id
+                guild = guild.Id
+                reason = "" // TODO unban reasons aren't given
+            |}
+            |> System.Text.Json.JsonSerializer.Serialize
+        )
+    }
 
     cmd("fetch", "List the warnings, bans, and other info for a user")
         .required_permission(GuildPermission.BanMembers)

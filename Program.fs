@@ -166,7 +166,6 @@ task {
                 log_ Evnt $"Got DM:\n{message.Author}\n{message.Content}"
             | :? SocketTextChannel as c ->
                 logbote.handle_guild_event (c.Guild, Wrap.Events.ChannelTextMessage (c, message))
-            // TODO: test announcement, forum, thread, VC, etc
             | _ ->
                 failwith $"TODO messag from channel type: {message.Channel}"
             
@@ -183,7 +182,8 @@ task {
                 | _ ->
                     failwith $"TODO deleted messag from channel type: {message2.Channel}"
             else
-                log_ Info $"Deleted uncached message"
+                // log_ Info $"Deleted uncached message"
+                Task.CompletedTask
         )
     client.add_MessageUpdated
         (fun old_message message _ ->
@@ -198,22 +198,24 @@ task {
                     | _ ->
                         failwith $"TODO messag edit from channel type: {message.Channel}"
                 else
-                    log_ Warn $"edited message without content change\n{message.GetJumpUrl()}"
+                    // e.g. new thread created "edits" og message
+                    Task.CompletedTask
             else
-                log_ Info $"edited uncached message"
+                // log_ Info $"edited uncached message"
+                Task.CompletedTask
         )
 
     // guild events
     client.add_UserJoined
         (fun user ->
-            log Evnt $"[+] Member: {user}"
+            // log Evnt $"[+] Member: {user}"
             logbote.handle_guild_event (user.Guild, Wrap.Events.Join user)
         )
     client.add_GuildMemberUpdated
         (fun old_user user -> task {
             if old_user.HasValue then
                 if old_user.Value.Username <> user.Username then
-                    log Evnt $"Username change: {user}"
+                    // log Evnt $"Username change: {user}"
                     do! logbote.handle_guild_event (user.Guild, Wrap.Events.UsernameChange (old_user.Value.Username, user))
         })
     let recent_bans = ResizeArray()
@@ -249,7 +251,7 @@ task {
     client.add_UserLeft
         (fun guild user ->
             let _ = task {
-                log Evnt $"[-] Member: {guild} {user}"
+                // log Evnt $"[-] Member: {guild} {user}"
                 do! Task.Delay (TimeSpan.FromSeconds 1L)
                 if recent_bans.Contains (guild.Id, user.Id) then
                     let _ = recent_bans.Remove (guild.Id, user.Id)
@@ -266,33 +268,32 @@ task {
         )
 
     // app events
-    client.add_ApplicationCommandCreated
-        (fun cmd -> log_ Evnt $"{fg.gn}Command created:{fg.rst} /{cmd.Name}")
-    client.add_ApplicationCommandUpdated
-        (fun cmd -> log_ Evnt $"{fg.gn}Command updated:{fg.rst} /{cmd.Name}")
-    client.add_ApplicationCommandUpdated
-        (fun cmd -> log_ Evnt $"{fg.rd}Command deleted:{fg.rst} /{cmd.Name}")
+    // client.add_ApplicationCommandCreated
+    //     (fun cmd -> log_ Evnt $"{fg.gn}Command created:{fg.rst} /{cmd.Name}")
+    // client.add_ApplicationCommandUpdated
+    //     (fun cmd -> log_ Evnt $"{fg.gn}Command updated:{fg.rst} /{cmd.Name}")
+    // client.add_ApplicationCommandUpdated
+    //     (fun cmd -> log_ Evnt $"{fg.rd}Command deleted:{fg.rst} /{cmd.Name}")
     client.add_SlashCommandExecuted
         (fun cmd_inv -> task {
-            log Cmnd $"{fg.gn}Command:{fg.rst} /{cmd_inv.CommandName}"
             let _ = logbote.handle_command cmd_inv
             ()
         })
-    client.add_AutocompleteExecuted
-        (fun autocomplete ->
-            log Cmnd $"{fg.lt.cn}Autocomplete:{fg.rst} {autocomplete}"
-            Task.CompletedTask
-            )
-    client.add_ModalSubmitted
-        (fun modal ->
-            log Cmnd $"{fg.gn}Modal:{fg.rst} {modal}"
-            Task.CompletedTask
-            )
-    client.add_ButtonExecuted
-        (fun btn ->
-            log Cmnd $"{fg.gn}Button:{fg.rst} {btn}"
-            Task.CompletedTask
-            )
+    // client.add_AutocompleteExecuted
+    //     (fun autocomplete ->
+    //         log Cmnd $"{fg.lt.cn}Autocomplete:{fg.rst} {autocomplete}"
+    //         Task.CompletedTask
+    //         )
+    // client.add_ModalSubmitted
+    //     (fun modal ->
+    //         log Cmnd $"{fg.gn}Modal:{fg.rst} {modal}"
+    //         Task.CompletedTask
+    //         )
+    // client.add_ButtonExecuted
+    //     (fun btn ->
+    //         log Cmnd $"{fg.gn}Button:{fg.rst} {btn}"
+    //         Task.CompletedTask
+    //         )
     client.add_InteractionCreated
         (fun itxn ->
             match itxn with

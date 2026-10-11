@@ -10,6 +10,8 @@ type MessagelogConfig = {
     channel: uint64  // text channel
 }
 
+let strip_links (s: string) = s.Replace("://", ":\u200b//").Replace("discord", "discord\u200b")
+
 let messagelog = 
     feature<MessagelogConfig> 
         "Messagelog" 
@@ -18,26 +20,34 @@ let messagelog =
     GatewayIntents.MessageContent
 
     fun ctx (MessageDeleted msg) -> task {
-
-        // abort if pluralkit
-        let! pk_message = ctx.bot.http_get $"https://api.pluralkit.me/v2/messages/{msg.Id}"
-        if pk_message.IsOk then
+        if msg.Channel.Id = ctx.cfg.channel then
             ()
         else
-            
-        let log = String.concat "\n" [
-            $"🈲 {Formats.Username msg.Author} in <#{msg.Channel.Id}>"
-            for line in msg.Content.Split '\n' do
-                "> " + line
-            match msg.Attachments |> List.ofSeq with
-            | [] -> ()
-            | [a] when a.ContentType.StartsWith "image" -> "-# had image 🖼"
-            | [_] -> "-# had attachments 📎"
-            | xs -> $"-# had {xs.Length} attachments"
-            // embed(s)?
-            // deletedBy?
-        ]
-        do! ctx.bot.send_long(ctx.cfg.channel, log)
+        let _ = task {
+            // abort if pluralkit
+            let! pk_message = ctx.bot.http_get $"https://api.pluralkit.me/v2/messages/{msg.Id}"
+            if pk_message.IsOk then
+                ()
+            else
+
+            // TODO: parent channel of forum and threads
+            let src = $"<#{msg.Channel.Id}>"
+                
+            let log = String.concat "\n" [
+                $"🈲 {Formats.Username msg.Author} in {src}"
+                for line in msg.Content.Split '\n' do
+                    "> " + if line = "" then "\u200b" else strip_links line
+                match msg.Attachments |> List.ofSeq with
+                | [] -> ()
+                | [a] when a.ContentType.StartsWith "image" -> "-# had image 🖼"
+                | [_] -> "-# had attachments 📎"
+                | xs -> $"-# had {xs.Length} attachments"
+                // embed(s)?
+                // deletedBy?
+            ]
+            do! ctx.bot.send_long(ctx.cfg.channel, log)
+        }
+        ()
     }
     
     fun ctx (MessageEdited(old, msg)) -> task {
@@ -49,11 +59,11 @@ let messagelog =
         let EDIT_TRIM_PADDING = 30
         let first_diff_idx = 
             Seq.tryFindIndex (fun (a, b) -> a <> b) (Seq.zip old new_)
-            |? 0
+            |? min old.Length new_.Length
 
         let last_same_idx =
             Seq.tryFindIndex (fun (a, b) -> a = b) (Seq.zip old new_ |> Seq.rev)
-            |? 0
+            |? min old.Length new_.Length
 
         let trim_start (s: string) =
             if first_diff_idx > EDIT_TRIM_PADDING + 3 then
@@ -61,20 +71,23 @@ let messagelog =
             else s
         let trim_end (s: string) =
             if last_same_idx > EDIT_TRIM_PADDING + 3 then
-                s[..s.Length - first_diff_idx + EDIT_TRIM_PADDING] + "..."
+                s[..s.Length - last_same_idx + EDIT_TRIM_PADDING - 1] + "..."
             else s
             
         let before = trim_end (trim_start old)
         let after = trim_end (trim_start new_)
 
+        
+
         let log = String.concat "\n" [
             $"🚼 {Formats.Username msg.Author} in <#{msg.Channel.Id}>"
             for line in before.Split '\n' do
-                "> " + line
+                "> " + strip_links line
             "-# ↓"
             for line in after.Split '\n' do
-                "> " + line
+                "> " + if line = "" then "\u200b" else strip_links line
         ]
-        do! ctx.bot.send_long(ctx.cfg.channel, log)
+        let _ = ctx.bot.send_long(ctx.cfg.channel, log)
+        ()
     }
 }

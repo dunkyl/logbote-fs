@@ -119,7 +119,8 @@ type GuildFeature<'config> = {
                     let watch = System.Diagnostics.Stopwatch.StartNew();
                     do! this.event_handlers[event.GetType()] ctx event
                     let elapsed = watch.ElapsedMilliseconds
-                    Log.log Log.Evnt $"{event.GetType().Name} in {guild} / {this.name} - {elapsed}ms"
+                    if elapsed > 200 then
+                        Log.log Log.Warn $"{elapsed}ms {event.GetType().Name} ({this.name}) in {bote.nice_guild_name guild}"
                 }
             else
                 Task.CompletedTask

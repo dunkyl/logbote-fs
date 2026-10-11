@@ -23,7 +23,7 @@ let ws_recieve_message (ws: WebSocket) = task {
     return out_stream.ToArray() |> UTF8.GetString
 }
 
-type Api(port: int, endpoints) =
+type Api(port: int) =
     let connections = ResizeArray()
     let server = 
         let builder = WebApplication.CreateBuilder()
@@ -61,9 +61,11 @@ type Api(port: int, endpoints) =
             let _ = connections.Remove ws
             Log.log Log.Wskt $"Remote disconnected: {r.Connection.RemoteIpAddress}"
         }))
-        for path, handler in endpoints do
-            let _ = server.MapGet(path, RequestDelegate handler)
-            ()
+
+        Console.CancelKeyPress.AddHandler(fun _ _ ->
+            exit 0
+            )
+        
         let _ = server.StartAsync()
         Log.log Log.Wskt $"Started server"
         ()
@@ -73,3 +75,7 @@ type Api(port: int, endpoints) =
         for ws in connections do
             do! ws.SendAsync(data, WebSocketMessageType.Text, true, CancellationToken.None)
     }
+
+    member this.add_endpoint(path, handler) =
+        let _ = server.MapGet(path, RequestDelegate handler)
+        ()

@@ -75,7 +75,7 @@ let read_rows (reader: Data.Common.DbDataReader) = task {
 }
     
 // combo interface dor Discord, the database, and api
-type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: string) =
+type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: string) as this =
 
     let db = Npgsql.NpgsqlDataSource.Create connectionString
 
@@ -85,8 +85,10 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
     let command_fns = Dictionary<uint64, Dictionary<string, (SocketSlashCommand -> Task)>>()
     let wait_handlers = System.Collections.Generic.Dictionary<Pawprint.Pawprint, (int * SocketMessageComponent) -> Unit>()
     
-    member this.api = Api.Api(10041, [
-        "/fetch_report", fun ctx -> task {
+    let api = Api.Api 10041
+
+    do
+        api.add_endpoint("/fetch_report", fun ctx -> task {
             if not(ctx.Request.Query.ContainsKey "user_id") then
                 return Results.BadRequest()
             else
@@ -97,11 +99,11 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
             let! user = this.get_user user_id
             let! report = this.fetch_user_report user
             return Results.Ok (System.Text.Json.JsonSerializer.Serialize report)
-        }
-    ])
+        })
+    
 
     member this.ws_broadcast msg =
-        this.api.broadcast msg 
+        api.broadcast msg 
 
     member this.http_get (url: string) = task {
         let! response = http.GetAsync url
@@ -134,10 +136,10 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
                             let watch = System.Diagnostics.Stopwatch.StartNew();
                             do! command cmd_inv
                             let elapsed = watch.ElapsedMilliseconds
-                            Log.log Log.Cmnd $"{cmd_inv.CommandName} - {elapsed}ms"
+                            log Cmnd $"/{cmd_inv.CommandName} in {elapsed}ms"
                         with
                         | :? CancelledCommandError ->
-                            Log.log Log.Warn $"command cancelled\n{cmd_inv.CommandName}"
+                            log Cmnd $"/{cmd_inv.CommandName} cancelled"
                             let! _ = cmd_inv.FollowupAsync(
                                 "❌ Cancelled.",
                                 ephemeral = true,
@@ -145,7 +147,7 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
                             )
                             ()
                         | :? UserCommandError as e ->
-                            Log.log Log.Cmnd $"command user error\n{cmd_inv.CommandName}"
+                            log Cmnd $"/{cmd_inv.CommandName} user error"
                             let! _ = cmd_inv.FollowupAsync(
                                 $"❌ Error: {e.msg}",
                                 ephemeral = true,
@@ -153,7 +155,7 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
                             )
                             ()
                         | e ->
-                            Log.log Log.Errr $"error running command\n{e}"
+                            log Errr $"/{cmd_inv.CommandName} error\n{e}"
                             let! _ = cmd_inv.FollowupAsync(
                                 "❌ Error running command. <@243147633021943818> has been notified.",
                                 ephemeral = true,
@@ -270,7 +272,6 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
                 [int64 user.Id]
         let! reader = query.ExecuteReaderAsync()
         let! rows = read_rows reader
-        printfn $"db get warns in {timer.ElapsedMilliseconds}ms"
         return [|
             for row in rows do 
                 let id = row[0] :?> int
@@ -504,13 +505,21 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
                             line::prevs
                         | [] as prevs
                         | prevs ->
-                            List.append
+                            let xs =
                                 (line 
-                                    |> Seq.chunkBySize 2000
+                                    |> Seq.chunkBySize 1998
                                     >>= System.String
-                                    |> Seq.rev
+                                    
                                     |> List.ofSeq)
-                                prevs
+                            let xs2 =
+                                if line.StartsWith("> ") then
+                                    [
+                                        xs[0]
+                                        for x in xs |> Seq.skip 1 do "> " + x 
+                                    ]
+                                else xs
+                                |> List.rev
+                            List.append xs2 prevs
                 ) []
                 |> Seq.rev
                 |> List.ofSeq
