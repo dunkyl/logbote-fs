@@ -10,7 +10,7 @@ type HelpPermLevel =
 | Mods
 | Anyone
 
-type GuildConfig_ = GuildConfig_ of Bot.GuildConfig
+type GuildConfig_ = GuildConfig_ of Logbote.GuildConfig
 // TODO: merge schema with GuildConfig
 type ConfigSchema = Map<uint64, {|
     name: string
@@ -83,7 +83,7 @@ task {
     
     let config_toml: Tomlyn.Model.TomlTable = Tomlyn.TomlSerializer.Deserialize(IO.File.ReadAllText "config.toml")
 
-    let config: Bot.BotConfig = Toml.from_toml_obj config_toml 
+    let config: Logbote.BotConfig = Toml.from_toml_obj config_toml 
 
 
     let db_conn = (IO.File.ReadAllLines "./auth/db.txt")[0]
@@ -98,7 +98,7 @@ task {
         log Errr $"Database poke fail:\n{e}"
         do! Task.Delay (TimeSpan.FromSeconds 15.)
     
-    let bot = Logbote.LGBT(client, features, config, db_conn)
+    let logbote = Logbote.LGBT(client, config, db_conn)
 
     let already_setup_guilds = System.Collections.Generic.HashSet()
 
@@ -127,11 +127,11 @@ task {
     client.add_GuildAvailable
         (fun guild ->
             if config.ContainsKey guild.Id then
-                log Lgbt $"{fg.gn}[+] Guild:{fg.rst} {bot.nice_guild_name guild}"
+                log Lgbt $"{fg.gn}[+] Guild:{fg.rst} {logbote.nice_guild_name guild}"
                 if already_setup_guilds.Add guild.Id then
                     task {
-                        do! bot.setup_guild guild (config_toml[$"{guild.Id}"] :?> Tomlyn.Model.TomlTable)
-                        do! bot.handle_guild_event (guild, Wrap.Events.GuildReady)
+                        do! Feature.setup_guild logbote features guild (config_toml[$"{guild.Id}"] :?> Tomlyn.Model.TomlTable)
+                        do! logbote.handle_guild_event (guild, Wrap.Events.GuildReady)
                     }
                 else
                     Task.CompletedTask
@@ -163,7 +163,7 @@ task {
             | :? SocketDMChannel ->
                 log_ Evnt $"Got DM:\n{message.Author}\n{message.Content}"
             | :? SocketTextChannel as c ->
-                bot.handle_guild_event (c.Guild, Wrap.Events.ChannelTextMessage (c, message))
+                logbote.handle_guild_event (c.Guild, Wrap.Events.ChannelTextMessage (c, message))
             // TODO: test announcement, forum, thread, VC, etc
             | _ ->
                 failwith $"TODO messag from channel type: {message.Channel}"
@@ -177,7 +177,7 @@ task {
                 | :? SocketDMChannel ->
                     log_ Evnt $"Deleted DM:\n{message2.Author}\n{message2.Content}"
                 | :? SocketTextChannel as c ->
-                    bot.handle_guild_event (c.Guild, Wrap.Events.MessageDeleted (message2))
+                    logbote.handle_guild_event (c.Guild, Wrap.Events.MessageDeleted (message2))
                 | _ ->
                     failwith $"TODO deleted messag from channel type: {message2.Channel}"
             else
@@ -192,7 +192,7 @@ task {
                     | :? SocketDMChannel ->
                         log_ Evnt $"Edited DM:\n{message.Author}\n{old}\n{message.Content}"
                     | :? SocketTextChannel as c ->
-                        bot.handle_guild_event (c.Guild, Wrap.Events.MessageEdited (old, message))
+                        logbote.handle_guild_event (c.Guild, Wrap.Events.MessageEdited (old, message))
                     | _ ->
                         failwith $"TODO messag edit from channel type: {message.Channel}"
                 else
@@ -205,14 +205,14 @@ task {
     client.add_UserJoined
         (fun user ->
             log Evnt $"[+] Member: {user}"
-            bot.handle_guild_event (user.Guild, Wrap.Events.Join user)
+            logbote.handle_guild_event (user.Guild, Wrap.Events.Join user)
         )
     client.add_GuildMemberUpdated
         (fun old_user user -> task {
             if old_user.HasValue then
                 if old_user.Value.Username <> user.Username then
                     log Evnt $"Username change: {user}"
-                    do! bot.handle_guild_event (user.Guild, Wrap.Events.UsernameChange (old_user.Value.Username, user))
+                    do! logbote.handle_guild_event (user.Guild, Wrap.Events.UsernameChange (old_user.Value.Username, user))
         })
     let recent_bans = ResizeArray()
     client.add_UserBanned
@@ -225,12 +225,12 @@ task {
             if ban.Reason.StartsWith "NetBan - " then
                 () // reported by /netban
             else
-            do! bot.handle_guild_event (guild, Wrap.Events.Ban(user, ban.Reason, Wrap.Events.BanMetadata.RegularBan))
+            do! logbote.handle_guild_event (guild, Wrap.Events.Ban(user, ban.Reason, Wrap.Events.BanMetadata.RegularBan))
         })
     client.add_UserUnbanned
         (fun user guild -> task {
             log Evnt $"[🈚] Unban: {guild} {user}"
-            do! bot.handle_guild_event (guild, Wrap.Events.Unban user)
+            do! logbote.handle_guild_event (guild, Wrap.Events.Unban user)
         })
     let recent_kicks = ResizeArray()
     client.add_AuditLogCreated
@@ -256,9 +256,9 @@ task {
                     match Seq.tryFind (fun (g, u, _) -> guild.Id = g && user.Id = u) recent_kicks with
                     | Some (_, _, mod_) ->
                         let _ = recent_kicks.Remove (guild.Id, user.Id, mod_)
-                        do! bot.handle_guild_event (guild, Wrap.Events.Kick(user, mod_))
+                        do! logbote.handle_guild_event (guild, Wrap.Events.Kick(user, mod_))
                     | _ ->
-                        do! bot.handle_guild_event (guild, Wrap.Events.Leave user)
+                        do! logbote.handle_guild_event (guild, Wrap.Events.Leave user)
             }
             Task.CompletedTask
         )
@@ -273,7 +273,7 @@ task {
     client.add_SlashCommandExecuted
         (fun cmd_inv -> task {
             log Cmnd $"{fg.gn}Command:{fg.rst} /{cmd_inv.CommandName}"
-            let _ = bot.handle_command cmd_inv
+            let _ = logbote.handle_command cmd_inv
             ()
         })
     client.add_AutocompleteExecuted
@@ -297,7 +297,7 @@ task {
             | :? SocketMessageComponent as cmpt ->
                 task {
                     log Cmnd $"{fg.gn}Compnent interaction:{fg.rst} {cmpt}\n{cmpt.Data.CustomId}"
-                    bot.handle_component_interaction cmpt
+                    logbote.handle_component_interaction cmpt
                 }
             | :? SocketSlashCommand -> Task.CompletedTask
             | _ ->

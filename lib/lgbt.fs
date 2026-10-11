@@ -1,4 +1,4 @@
-module Bot
+module Logbote
 
 open System
 open System.Text.RegularExpressions
@@ -9,11 +9,14 @@ open Microsoft.AspNetCore.Http
 open Discord
 open Discord.WebSocket
 
+open Log
+
+type CancelledCommandError () = inherit exn()
+
 type GuildConfig = {
     name: string
     can_netban: bool
     lang: string
-    // staff_roles: int64 array
     warning_expiration_days: int64 option
 }
 
@@ -71,16 +74,18 @@ let read_rows (reader: Data.Common.DbDataReader) = task {
     return result.ToArray()
 }
     
-// provides database, a thin discord wrapper, and where they get used together
-type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: string) =
+// combo interface dor Discord, the database, and api
+type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: string) =
 
     let db = Npgsql.NpgsqlDataSource.Create connectionString
 
     let http = new Net.Http.HttpClient()
 
     let event_handlers = Dictionary<uint64, (obj -> Task) ResizeArray>()
-
-    member this.api = Api.Api [
+    let command_fns = Dictionary<uint64, Dictionary<string, (SocketSlashCommand -> Task)>>()
+    let wait_handlers = System.Collections.Generic.Dictionary<Pawprint.Pawprint, (int * SocketMessageComponent) -> Unit>()
+    
+    member this.api = Api.Api(10041, [
         "/fetch_report", fun ctx -> task {
             if not(ctx.Request.Query.ContainsKey "user_id") then
                 return Results.BadRequest()
@@ -93,7 +98,7 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
             let! report = this.fetch_user_report user
             return Results.Ok (System.Text.Json.JsonSerializer.Serialize report)
         }
-    ]
+    ])
 
     member this.ws_broadcast msg =
         this.api.broadcast msg 
@@ -112,20 +117,69 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
             event_handlers.Add(guild_id, ResizeArray())
         event_handlers[guild_id].Add handler 
     member this.handle_guild_event (guild: SocketGuild, event: obj) =
-        // TODO: benchmark
         Task.WhenAll (event_handlers[guild.Id] >>= (|>) event)
 
-    member val wait_handlers = System.Collections.Generic.Dictionary<Pawprint.Pawprint, (int * SocketMessageComponent) -> Unit>()
-    member this.add_wait_handler id handler = this.wait_handlers.Add(id, handler)
+    member this.add_command_handler guild_id name handler =
+        if not (command_fns.ContainsKey guild_id) then
+            command_fns.Add(guild_id, Dictionary())
+        command_fns[guild_id].Add(name, handler)
+    member this.handle_command (cmd_inv: SocketSlashCommand): Task =
+        if cmd_inv.GuildId.HasValue then
+            if command_fns.ContainsKey cmd_inv.GuildId.Value then
+                let guild_commands = command_fns[cmd_inv.GuildId.Value]
+                if guild_commands.ContainsKey cmd_inv.CommandName then
+                    let command = guild_commands[cmd_inv.CommandName]
+                    task {
+                        try
+                            let watch = System.Diagnostics.Stopwatch.StartNew();
+                            do! command cmd_inv
+                            let elapsed = watch.ElapsedMilliseconds
+                            Log.log Log.Cmnd $"{cmd_inv.CommandName} - {elapsed}ms"
+                        with
+                        | :? CancelledCommandError ->
+                            Log.log Log.Warn $"command cancelled\n{cmd_inv.CommandName}"
+                            let! _ = cmd_inv.FollowupAsync(
+                                "❌ Cancelled.",
+                                ephemeral = true,
+                                allowedMentions = AllowedMentions.None
+                            )
+                            ()
+                        | e ->
+                            Log.log Log.Errr $"error running command\n{e}"
+                            let! _ = cmd_inv.FollowupAsync(
+                                "❌ Error running command. @dunkyl has been notified.",
+                                ephemeral = true,
+                                allowedMentions = AllowedMentions.None
+                            )
+                            ()
+                    }
+                else
+                    log Errr $"Command issued without configured handler ${cmd_inv}"
+                    Task.CompletedTask
+            else
+                log Errr $"Command issued without configured guild ${cmd_inv}"
+                Task.CompletedTask
+        else
+            log Errr $"Command issued without guild ${cmd_inv}"
+            Task.CompletedTask
+
+    
+    member this.add_wait_handler id handler = wait_handlers.Add(id, handler)
     member this.try_wait_handle id index (cmpt: SocketMessageComponent) =
-        if this.wait_handlers.ContainsKey id then
-            let h = this.wait_handlers[id]
-            let _ = this.wait_handlers.Remove id
+        if wait_handlers.ContainsKey id then
+            let h = wait_handlers[id]
+            let _ = wait_handlers.Remove id
             h (index, cmpt)
             let _ = cmpt.DeferAsync()
             ()
         else
             Log.log Log.Warn $"Orphan wait handler {id}"
+            
+    member this.handle_component_interaction (cmpt: SocketMessageComponent) =
+        let id, index = cmpt.Data.CustomId |> split2 "-"
+        let id = (Pawprint.parse id).Value
+        let index = Int32.Parse index
+        this.try_wait_handle id index cmpt
 
     member this.nice_guild_name (guild: SocketGuild): string =
         this.try_guild_cfg guild >>= _.name |? guild.Name
@@ -337,7 +391,7 @@ type Bote(client: DiscordSocketClient, config: BotConfig, connectionString: stri
                 warning_reports.Add {|
                     is_expired = this.is_warning_expired guild w
                     level = w.level
-                    date = w.time // TODO: isoformat?
+                    date = w.time
                     reason = w.reason
                 |}
 

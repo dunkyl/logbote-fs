@@ -7,22 +7,21 @@ open System.Collections.Generic
 open Discord
 open Discord.WebSocket
 
-open Bot
-
-type CancelledCommandError () = inherit exn()
+open Log
+open Logbote
 
 type GenericContext<'config> = {
     guild: SocketGuild
     cfg: 'config
     guild_cfg: GuildConfig
-    bot: Bote
+    bot: LGBT
 }
 
 type GuildCmdContext<'config> = {
     guild: SocketGuild
     cfg: 'config
     guild_cfg: GuildConfig
-    bot: Bote
+    bot: LGBT
     invocation: SocketSlashCommand
 } with
     // member this.ephemeral_reply(text: string) = task {
@@ -59,7 +58,7 @@ type GuildEventContext<'config> = {
     guild: SocketGuild
     cfg: 'config
     guild_cfg: GuildConfig
-    bot: Bote
+    bot: LGBT
 } with
    member this.as_generic(): GenericContext<'config> = {
        guild = this.guild
@@ -68,36 +67,16 @@ type GuildEventContext<'config> = {
        bot = this.bot
    }
 
-        
-// type EvtCtx<'config> = EvtCtx of GuildEventContext<'config>
-// type CmdCtx<'config> = CmdCtx of GuildCmdContext<'config>
-
-type NormalizedArgsHandler<'c, 'r> = (GuildEventContext<'c> -> obj -> 'r)
-type NormalizedHandler<'c> = NormalizedArgsHandler<'c, Task>
-
-type HandlerNormalizer =
-    static member normalize_args (f: NormalizedArgsHandler<'c, 'r>): NormalizedArgsHandler<'c, 'r> =
-        f
-    static member normalize_return (f: NormalizedArgsHandler<'c, unit>): NormalizedHandler<'c> =
-        fun a b -> 
-            f a b
-            Task.CompletedTask
-    static member normalize_return (f: NormalizedHandler<'c>): NormalizedHandler<'c> =
-        f
-    static member normalize_return (f: NormalizedArgsHandler<'c, Task<'a>>): NormalizedHandler<'c> =
-        fun ctx evt -> task {
-            let! res = f ctx evt
-            failwith $"todo: normalize task return type {res.GetType()}"
-        }
-
 type IGuildCommand =
     abstract member info: Wrap.Apps.Slash.Command
-    abstract member handler: (Bote -> SocketGuild -> obj -> SocketSlashCommand -> Task)
+    abstract member handler: (LGBT -> SocketGuild -> obj -> SocketSlashCommand -> Task)
+    abstract member require_cfg: (GuildConfig -> obj -> bool)
     abstract member autocompleters: (IGuildCommand -> int -> SocketAutocompleteInteraction -> Task) list
         
 type GuildCommand<'config> = {
     info: Wrap.Apps.Slash.Command
     handler: (GuildCmdContext<'config> -> Task)
+    require_cfg: (GuildConfig -> 'config -> bool)
     autocompleters: (IGuildCommand -> int -> SocketAutocompleteInteraction -> Task) list
 } with
     interface IGuildCommand with
@@ -106,6 +85,7 @@ type GuildCommand<'config> = {
             let ctx = { invocation = s; bot = b; guild = g; cfg = c :?> 'config; guild_cfg = (b.try_guild_cfg g).Value }
             this.handler ctx
         member this.autocompleters = this.autocompleters
+        member this.require_cfg = fun g f -> this.require_cfg g (f :?> 'config)
 
 type IGuildFeature =
     abstract member name: string
@@ -113,7 +93,7 @@ type IGuildFeature =
     abstract member config_type: Type
     abstract member required_intents: GatewayIntents
     abstract member commands: IGuildCommand list
-    abstract member handle_event: Bote -> SocketGuild -> obj -> obj -> Task
+    abstract member handle_event: LGBT -> SocketGuild -> obj -> obj -> Task
 
 type GuildFeature<'config> = {
     name: string
@@ -132,7 +112,13 @@ type GuildFeature<'config> = {
             if this.event_handlers.ContainsKey (event.GetType()) then
                 let cfg = cfg :?> 'config
                 let ctx = { cfg = cfg; bot = bote; guild = guild; guild_cfg = (bote.try_guild_cfg guild).Value }
-                this.event_handlers[event.GetType()] ctx event
+                
+                task {
+                    let watch = System.Diagnostics.Stopwatch.StartNew();
+                    do! this.event_handlers[event.GetType()] ctx event
+                    let elapsed = watch.ElapsedMilliseconds
+                    Log.log Log.Evnt $"{event.GetType().Name} in {guild} / {this.name} - {elapsed}ms"
+                }
             else
                 Task.CompletedTask
 
@@ -157,11 +143,20 @@ type ZGuildCommandBuilder<'c>(name, desc) =
                 options = []
             }
             handler = fun _ -> failwith "command with no fn"
+            require_cfg = fun _ _ -> true
             autocompleters = []
         } with get, set
+        
+    /// only users with this permission can use this command
     member this.required_permission p =
         this.state <- { this.state with info.default_required_guild_permissions = Some p }
         this
+        
+    /// add some extra requirement for this command to be available in a guild
+    member this.require_cfg p =
+        this.state <- { this.state with require_cfg = p }
+        this
+
     member this.fn (fn: GuildCmdContext<'c> -> Task) = {
         this.state with 
             handler = fn
@@ -253,3 +248,63 @@ type GuildFeatureBuilder<'config> (name, desc) =
 let feature<'config> name desc = GuildFeatureBuilder<'config>(name, desc)
 
 let global_feature name desc: obj = failwith "todo"
+
+let setup_guild (bote: LGBT) (features: IGuildFeature list) (guild: SocketGuild) (feats_config: Tomlyn.Model.TomlTable) = task {
+    let guild_cfg = (bote.try_guild_cfg guild).Value
+    let enabled_commands = ResizeArray()
+    for feature in features do
+        if feats_config.ContainsKey (feature.name.ToLowerInvariant()) then
+            let feat_cfg =
+                try
+                    feats_config[feature.name.ToLowerInvariant()]
+                    |> Toml.from_toml_obj_ty feature.config_type
+                with
+                | :? Toml.MissingRequiredKey as e ->
+                    Log.log Log.Errr (
+                        $"Configuration for {feature.name}"
+                        + $"Missing key '{e.name}' of type {e.ty}"
+                    )
+                    raise e
+            log_nest 1 Feat $"{fg.gn}Feature configured:{fg.rst} {feature.name}" // :\n{feat_cfg}
+            // forward relevant events
+            bote.add_guild_handler guild.Id (fun event ->
+                feature.handle_event bote guild feat_cfg event
+            )
+            for command in feature.commands do
+                if command.require_cfg guild_cfg feat_cfg then
+                    bote.add_command_handler guild.Id command.info.name (fun cmd_inv ->
+                        command.handler bote guild feat_cfg cmd_inv
+                    )
+                    enabled_commands.Add command
+    // update registered command with discord, if changed
+    let path = $"cache/{guild.Id}_commands.json"
+    let _ = IO.Directory.CreateDirectory (IO.Path.GetDirectoryName path)
+    let existing_cmds: Wrap.Apps.Slash.Command list =
+        FSharp.Json.Json.deserialize (try_read_file path |? "[]")
+    let new_commands = enabled_commands >>= _.info |> Array.ofSeq
+    let mutable dirty = false
+    for existing in existing_cmds do
+        match new_commands |> Seq.tryFind (fun c -> c.name = existing.name) with
+        | None ->
+            log_nest 2 Cmnd $"Command to remove: {existing.name}"
+            dirty <- true
+        | Some same when same <> existing ->
+            log_nest 1 Cmnd $"Command to update: {existing.name}"
+            dirty <- true
+        | Some _ ->
+            log_nest 1 Cmnd $"Command to keep: {existing.name}"
+    for new_cmd in new_commands do
+        match existing_cmds |> Seq.tryFind (fun c -> c.name = new_cmd.name) with
+        | None ->
+            log_nest 1 Cmnd $"Command to add: {new_cmd.name}"
+            dirty <- true
+        | _ -> ()
+    if dirty then
+        log_nest 1 Cmnd $"Uploading new commands..."
+        let! _ = guild.BulkOverwriteApplicationCommandAsync([|
+            for cmd in new_commands do
+                cmd.into_properties()
+        |])
+        IO.File.WriteAllText(path, FSharp.Json.Json.serialize new_commands)
+        log_nest 2 Cmnd $"Done"
+}

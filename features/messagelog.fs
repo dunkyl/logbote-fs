@@ -1,7 +1,8 @@
 module Features.Messagelog
 
-open Formats
+open Discord
 
+open Formats
 open Wrap.Events
 open Feature
 
@@ -13,6 +14,7 @@ let messagelog =
     feature<MessagelogConfig> 
         "Messagelog" 
         "Keep track of deleted and edited messages." {
+    GatewayIntents.GuildMessages
 
     fun ctx (MessageDeleted msg) -> task {
 

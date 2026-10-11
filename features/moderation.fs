@@ -11,7 +11,7 @@ open Discord.WebSocket
 
 open Wrap.Events
 open Feature
-open Bot
+open Logbote
 
 type Punishment =
 | Snailtime of minutes: int
@@ -59,7 +59,7 @@ let snail_message lang mention is_returning reason length =
 
 let release_tasks = System.Collections.Generic.Dictionary<(uint64 * uint64), (CancellationTokenSource * Task)>()
 
-let release_memelord (bot: Bote) (role_id) (guild_id) (user_id) = task {
+let release_memelord (bot: LGBT) (role_id) (guild_id) (user_id) = task {
     do! bot.db_remove_memelord guild_id user_id
     let guild = bot.get_guild guild_id
     match guild.GetUser user_id with
@@ -69,7 +69,7 @@ let release_memelord (bot: Bote) (role_id) (guild_id) (user_id) = task {
             do! user.RemoveRoleAsync role_id
 }
 
-let start_release_task (bot: Bote) (role_id) (guild_id) (user_id) release_at =
+let start_release_task (bot: LGBT) (role_id) (guild_id) (user_id) release_at =
     let cancel = new CancellationTokenSource()
     release_tasks.Add(
         (guild_id, user_id),
@@ -378,9 +378,12 @@ let moderation =
 
     cmd("netban", "Ban a user from every Logbote server!! Use sparingly, on raiders or exceptional cases.")
         .required_permission(GuildPermission.BanMembers)
+        .require_cfg(fun guild_cfg _ -> guild_cfg.can_netban)
         .arg(Arg.user "user" "User to ban everywhere")
         .arg(Arg.text "reason" "Reason for ban" 3 512)
         .fn(fun ctx user reason -> task {
+            if not ctx.guild_cfg.can_netban then
+                failwith "not allowed (desync'd commands?)"
             do! ctx.invocation.DeferAsync()
 
             let initial_shared = user.MutualGuilds.Count
@@ -413,9 +416,12 @@ let moderation =
         
     cmd("unnetban", "unban a user from every server they were netbanned from")
         .required_permission(GuildPermission.BanMembers)
+        .require_cfg(fun guild_cfg _ -> guild_cfg.can_netban)
         .arg(Arg.user "user" "User to unban everywhere")
         .arg(Arg.text "reason" "Reason for ban" 3 512)
         .fn(fun ctx user reason -> task {
+            if not ctx.guild_cfg.can_netban then
+                failwith "not allowed (desync'd commands?)"
             do! ctx.invocation.DeferAsync()
 
             let mutable ok = 0

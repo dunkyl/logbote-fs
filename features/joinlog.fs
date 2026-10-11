@@ -3,20 +3,18 @@ module Features.Joinlog
 open Formats
 
 open System
-open System.Threading.Tasks
-open System.Collections.Generic
 open Discord
 open Discord.WebSocket
 
 open Wrap.Events
 open Feature
-open Bot
+open Logbote
     
 type JoinlogConfig = {
     channel: uint64 // text channel
 }
 
-let mutual_guild_advisory (bot: Bote) this_guild (user: SocketUser) list_all  =
+let mutual_guild_advisory (bot: LGBT) this_guild (user: SocketUser) list_all  =
     match user.MutualGuilds |> List.ofSeq with
     | [] -> "🚷 Does not share *any* servers."
     | [_] -> "🔰 Only shares this server."
@@ -79,6 +77,7 @@ let joinlog =
         "Joinlog" 
         "Reports for user joins, leaves, and updates" {
     GatewayIntents.GuildMembers // for joins and leaves
+    GatewayIntents.GuildBans
 
     fun ctx (Join user) -> task {
         let! report = ctx.bot.fetch_user_report user

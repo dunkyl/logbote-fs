@@ -9,6 +9,7 @@ open System.Net.WebSockets
 
 open Microsoft.AspNetCore.Builder
 open Microsoft.AspNetCore.Http
+open Microsoft.AspNetCore.Hosting
 
 let ws_recieve_message (ws: WebSocket) = task {
     let buf = Array.zeroCreate 4096 |> ArraySegment
@@ -22,11 +23,12 @@ let ws_recieve_message (ws: WebSocket) = task {
     return out_stream.ToArray() |> UTF8.GetString
 }
 
-type Api(endpoints) =
+type Api(port: int, endpoints) =
     let connections = ResizeArray()
     let server = 
-        WebApplication.CreateBuilder()
-            .Build()
+        let builder = WebApplication.CreateBuilder()
+        let _ = builder.WebHost.UseUrls $"http://localhost:{port}/"
+        builder.Build()
     do
         // auth middleware
         let allowed = IO.File.ReadAllLines "auth/api.txt" >>= UTF8.GetBytes
