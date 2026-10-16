@@ -101,7 +101,7 @@ module Slash =
         abstract member from_cmd_inv: SocketSlashCommand -> 'output
 
     type RequiredUserCommandOption(name, desc) =
-        interface ITypedCommandOption<SocketGuildUser> with
+        interface ITypedCommandOption<IUser> with
             member this.into_cmd_option (): CommandOption = {
                 name = name
                 desc = desc

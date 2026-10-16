@@ -296,12 +296,16 @@ let moderation =
         .arg(Arg.text "reason" "Reason for warning" 3 300)
         .fn(fun ctx user severity reason -> task {
             let severity = int (severity |? 1L)
-            
-            match! warn_common ctx user severity reason with
-            | Some punishment when severity > 0 ->
-                do! apply_punishment ctx user punishment reason
+
+            match user with
+            | :? SocketGuildUser as user ->
+                match! warn_common ctx user severity reason with
+                | Some punishment when severity > 0 ->
+                    do! apply_punishment ctx user punishment reason
+                | _ ->
+                    ()
             | _ ->
-                ()
+                raise (UserCommandError "Failed to find member. Are they in the server?")
         })
 
     cmd("warn_nonmember", "Log a warning for users outside the server.")
@@ -445,7 +449,12 @@ let moderation =
                 failwith "not allowed (desync'd commands?)"
             do! ctx.invocation.DeferAsync()
 
-            let initial_shared = user.MutualGuilds.Count
+            let initial_shared = 
+                match user with
+                | :? SocketGuildUser as user ->
+                    user.MutualGuilds.Count
+                | _ ->
+                    0
             let mutable ok = 0
             for guild in ctx.bot.configured_guilds() do
                 try

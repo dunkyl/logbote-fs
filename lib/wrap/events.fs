@@ -20,7 +20,7 @@ type Leave = Leave of SocketUser
     with interface IDiscordEvent
 type Kick = Kick of SocketUser * SocketUser
     with interface IDiscordEvent
-type Ban = Ban of SocketUser * string * BanMetadata
+type Ban = Ban of IUser * string * BanMetadata
     with interface IDiscordEvent
 type Unban = Unban of SocketUser
     with interface IDiscordEvent

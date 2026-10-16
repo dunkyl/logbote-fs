@@ -56,6 +56,7 @@ let RE_ID = Regex("(\d{8,})", RegexOptions.Compiled)
 let RE_USER_MENTION = Regex("<@(\d{8,})>", RegexOptions.Compiled)
 let RE_ROLE_MENTION = Regex("<@&(\d{8,})>", RegexOptions.Compiled)
 let RE_USERNAME = Regex("([a-z0-9._]{2,32})", RegexOptions.Compiled)
+let RE_NETBAN = Regex("net ?ban(?: - (.*))?", RegexOptions.IgnoreCase ||| RegexOptions.Compiled)
 
 let npgsql (db: Npgsql.NpgsqlDataSource) (q: string) (parameters: obj seq) =
     let cmd = db.CreateCommand q
@@ -209,10 +210,9 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
             |> null_as_option
             |?! exn $"Channel with ID {id} not found"
         c :?> SocketTextChannel
-    member this.get_guild (id: uint64): SocketGuild = 
+    member this.get_guild (id: uint64): SocketGuild option = 
         client.GetGuild id
         |> null_as_option
-        |?! exn $"Guild with ID {id} not found"
     member this.get_user (id: uint64): Task<IUser> = task {
         match client.GetUser id with
         | null ->
@@ -306,7 +306,7 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
         let! _ = query.ExecuteNonQueryAsync()
         ()
     }
-    member this.db_get_memelord (guild: SocketGuild) (user: SocketUser) = task {
+    member this.db_get_memelord (guild: SocketGuild) (user: IUser) = task {
         use query = 
             npgsql db "SELECT * FROM memelords WHERE guild_id = $1 AND user_id = $2"
                 [int64 guild.Id; int64 user.Id]
@@ -346,13 +346,15 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
     }
 
     member this.get_member_async  (guild_id: uint64) (user_id: uint64) = task {
-        let guild = this.get_guild guild_id
-        match guild.GetUser user_id with
-        | null ->
-            let! member_ = (guild  :> IGuild).GetUserAsync user_id
-            return member_ |> null_as_option
-        | user ->
-            return Some user
+        match this.get_guild guild_id with
+        | None -> return None
+        | Some guild ->
+            match guild.GetUser user_id with
+            | null ->
+                let! member_ = (guild  :> IGuild).GetUserAsync user_id
+                return member_ |> null_as_option
+            | user ->
+                return Some user
     }
 
     member this.db_remove_memelord (guild_id: uint64) (user_id: uint64) = task {
@@ -371,11 +373,13 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
         let! warns = this.db_get_warnings user
         return [
             for guild_id, warns in warns |> Seq.groupBy _.guild_id do
-                let guild = this.get_guild guild_id
-                guild, {| 
-                    level = this.sum_guild_warning_level(guild, warns)
-                    warns = warns
-                |}
+                match this.get_guild guild_id with
+                | None -> ()
+                | Some guild -> 
+                    guild, {| 
+                        level = this.sum_guild_warning_level(guild, warns)
+                        warns = warns
+                    |}
         ]
     }
 
@@ -432,16 +436,16 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
                 | None -> None
                 | Some ban ->
                     let reason = ban.Reason |> null_as_option |? ""
-                    if reason.ToLowerInvariant().Replace(" ", "").Contains "netban" then
+                    match reason with
+                    | Matches RE_NETBAN [reason] ->
                         is_netban <- true
                         is_netbanned <- true
-                        netban_reason <- Some( reason.Split("an ", 1).[1].[3..] )
-                    else if reason = "Under 13" then
+                        netban_reason <- Some reason
+                    | "Under 13" ->
                         is_ageban <- true
                         is_agebanned <- true
-    
+                    | _ -> ()
                     ban.Reason |> null_as_option
-                
 
             if guild_ban.IsSome || warning_reports.Count > 0 then
                 guild_reports.Add {|
@@ -468,6 +472,8 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
         match this.try_guild_cfg guild with
         | Some { warning_expiration_days = Some days } ->
             warn.time < DateTimeOffset.Now - TimeSpan.FromDays (int days)
+        | Some { warning_expiration_days = None } ->
+            false
         | _ ->
             true
 
@@ -564,7 +570,8 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
             | :? SocketUser as u -> u.MutualGuilds |> List.ofSeq
             | _ -> []
         match mutual with
-        | [] -> "🚷 Does not share *any* servers."
+        | [] -> "(couldn't cheaply check shared servers without member intent)"
+        // | [] -> "🚷 Does not share *any* servers."
         | [_] -> "🔰 Only shares this server."
         | many ->
             let rest = List.filter ((<>) this_guild) many
