@@ -5,47 +5,6 @@
         "args": [
           {
             "name": "user",
-            "desc": "User to fetch warnings and info for",
-            "required": true,
-            "is_first": false,
-            "is_autocompletable": false,
-            "kind": "User"
-          }
-        ],
-        "desc": "List the warnings, bans, and other info for a user",
-        "name": "fetch",
-        "perms": "Mods"
-      },
-      {
-        "args": [
-          {
-            "name": "user",
-            "desc": "User to fetch warnings and info for",
-            "required": true,
-            "is_first": false,
-            "is_autocompletable": false,
-            "kind": {
-              "Str": [
-                2,
-                32
-              ]
-            }
-          }
-        ],
-        "desc": "List the warnings, bans, and other info for a user",
-        "name": "fetch_nonmember",
-        "perms": "Mods"
-      }
-    ],
-    "desc": "Reports for user joins, leaves, and updates",
-    "name": "Joinlog"
-  },
-  {
-    "commands": [
-      {
-        "args": [
-          {
-            "name": "user",
             "desc": "User to warn",
             "required": true,
             "is_first": false,
@@ -280,14 +239,44 @@
         "desc": "unban a user from every server they were netbanned from",
         "name": "unnetban",
         "perms": "Mods"
+      },
+      {
+        "args": [
+          {
+            "name": "user",
+            "desc": "User to fetch warnings and info for",
+            "required": true,
+            "is_first": false,
+            "is_autocompletable": false,
+            "kind": "User"
+          }
+        ],
+        "desc": "List the warnings, bans, and other info for a user",
+        "name": "fetch",
+        "perms": "Mods"
+      },
+      {
+        "args": [
+          {
+            "name": "user",
+            "desc": "User to fetch warnings and info for",
+            "required": true,
+            "is_first": false,
+            "is_autocompletable": false,
+            "kind": {
+              "Str": [
+                2,
+                32
+              ]
+            }
+          }
+        ],
+        "desc": "List the warnings, bans, and other info for a user",
+        "name": "fetch_nonmember",
+        "perms": "Mods"
       }
     ],
     "desc": "Keep track of infractions by users, and apply configured punishments.",
     "name": "Moderation"
-  },
-  {
-    "commands": [],
-    "desc": "Keep track of deleted and edited messages.",
-    "name": "Messagelog"
   }
 ]

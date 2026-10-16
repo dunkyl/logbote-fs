@@ -119,7 +119,10 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
             event_handlers.Add(guild_id, ResizeArray())
         event_handlers[guild_id].Add handler 
     member this.handle_guild_event (guild: SocketGuild, event: obj) =
-        Task.WhenAll (event_handlers[guild.Id] >>= (|>) event)
+        if event_handlers.ContainsKey guild.Id then
+            Task.WhenAll (event_handlers[guild.Id] >>= (|>) event)
+        else
+            Task.CompletedTask
 
     member this.add_command_handler guild_id name handler =
         if not (command_fns.ContainsKey guild_id) then
@@ -553,3 +556,21 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
                 ]
             |> this.waitable_itxn
         cmpt, index_task >>= fun (i, _) -> let _, _, v = buttons[i] in v
+
+
+    member this.mutual_guild_advisory this_guild (user: IUser) list_all  =
+        let mutual =
+            match user with
+            | :? SocketUser as u -> u.MutualGuilds |> List.ofSeq
+            | _ -> []
+        match mutual with
+        | [] -> "🚷 Does not share *any* servers."
+        | [_] -> "🔰 Only shares this server."
+        | many ->
+            let rest = List.filter ((<>) this_guild) many
+            let rest_names = rest >>= this.nice_guild_name
+            if list_all then
+                let rest_names = rest_names  |> String.concat ", "
+                $"💱 Also in {rest_names}"
+            else 
+                $"💱 Also in {rest_names[0]} and {rest_names.Length - 1}"

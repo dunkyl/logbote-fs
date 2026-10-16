@@ -35,9 +35,9 @@ task {
     printfn $":. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .:"
 
     let features: Feature.IGuildFeature list = [
-        Features.Joinlog.joinlog
+        // Features.Joinlog.joinlog
         Features.Moderation.moderation
-        Features.Messagelog.messagelog
+        // Features.Messagelog.messagelog
     ]
 
     let help_data = [
@@ -73,14 +73,17 @@ task {
         log Lgbt "New schema written"
         IO.File.WriteAllText("config-schema.json", schema_json)
 
+    let intents = [
+        GatewayIntents.Guilds
+        GatewayIntents.DirectMessages
+        yield! features >>= _.required_intents
+    ]
+    for intent in intents do
+        log Info $"Using intent: {intent}"
+
     use client = new DiscordSocketClient(DiscordSocketConfig(
-        GatewayIntents = (
-            features >>= _.required_intents |> fold (|||) GatewayIntents.None
-            ||| GatewayIntents.Guilds
-            ||| GatewayIntents.MessageContent
-            ||| GatewayIntents.DirectMessages
-        ),
-        AlwaysDownloadUsers = true,
+        GatewayIntents = (intents |> fold (|||) GatewayIntents.None),
+        // AlwaysDownloadUsers = true,
         MessageCacheSize = 10_000
     ))
     
@@ -114,6 +117,9 @@ task {
             ), _, _ ->
             // reported in other handlers
             Task.CompletedTask
+        | "Gateway", _, LogSeverity.Error, (:? System.Net.WebSockets.WebSocketException as e) ->
+            let info = [ for k in e.Data.Keys do $"{k}: {e.Data[k]}" ]
+            log_ Errr $"{e.Message} {e.ErrorCode}\n{info}\n{e.InnerException}\n{e.HelpLink}"
         | _, _, LogSeverity.Info, null -> // gateway info usually
             log_ Info str
         | _, _, LogSeverity.Warning, null -> 
