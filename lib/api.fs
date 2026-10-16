@@ -23,7 +23,7 @@ let ws_recieve_message (ws: WebSocket) = task {
     return out_stream.ToArray() |> UTF8.GetString
 }
 
-type Api(port: int) =
+type Api(keys: string array, port: int) =
     let connections = ResizeArray()
     let server = 
         let builder = WebApplication.CreateBuilder()
@@ -31,7 +31,7 @@ type Api(port: int) =
         builder.Build()
     do
         // auth middleware
-        let allowed = IO.File.ReadAllLines "auth/api.txt" >>= UTF8.GetBytes
+        let allowed = keys >>= UTF8.GetBytes
         let token_is_ok (given: string) =
             let hmac = new HMACSHA256()
             let given_hash = hmac.ComputeHash(UTF8.GetBytes given)
