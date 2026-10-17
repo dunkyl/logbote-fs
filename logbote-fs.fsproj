@@ -4,6 +4,7 @@
         <TargetFramework>net10.0</TargetFramework>
         <RootNamespace>logbote</RootNamespace>
         <OutputType>Exe</OutputType>
+        <InvariantGlobalization>false</InvariantGlobalization> <!-- https://github.com/discord-net/Discord.Net/issues/2795 -->
     </PropertyGroup>
 
     <ItemGroup>
