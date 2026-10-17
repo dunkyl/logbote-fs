@@ -10,6 +10,9 @@ open System.Net.WebSockets
 open Microsoft.AspNetCore.Builder
 open Microsoft.AspNetCore.Http
 open Microsoft.AspNetCore.Hosting
+open Microsoft.Extensions.Logging
+
+open Log
 
 let ws_recieve_message (ws: WebSocket) = task {
     let buf = Array.zeroCreate 4096 |> ArraySegment
@@ -28,6 +31,7 @@ type Api(port: int) =
     let server = 
         let builder = WebApplication.CreateBuilder()
         let _ = builder.WebHost.UseUrls $"http://localhost:{port}/"
+        let _ = builder.Logging.ClearProviders()
         builder.Build()
     do
         // auth middleware
@@ -41,11 +45,16 @@ type Api(port: int) =
         let _ = server.Use(fun req_fn -> 
             RequestDelegate(
                 fun http_ctx ->
+                    let from = http_ctx.Request.Headers["X-Forwarded-For"]
                     let ok, tok = http_ctx.Request.Headers.TryGetValue "token"
-                    if ok && token_is_ok tok[0] then
-                        req_fn.Invoke http_ctx
-                    else
-                        Results.Unauthorized().ExecuteAsync http_ctx
+                    task {
+                        let timer = System.Diagnostics.Stopwatch.StartNew()
+                        if ok && token_is_ok tok[0] then
+                            do! req_fn.Invoke http_ctx
+                        else
+                            do! Results.Unauthorized().ExecuteAsync http_ctx
+                        log Wskt $"{http_ctx.Request.Path} {from} -> {http_ctx.Response.StatusCode} {timer.ElapsedMilliseconds}ms"
+                    }
             )
         )
         let _ = server.MapGet("/", RequestDelegate(fun r -> task {

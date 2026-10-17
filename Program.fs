@@ -161,7 +161,7 @@ task {
             | _ ->
                 log_ Errr $"{fg.rd}>_< Disconnected:{fg.rst}\n{exn}")
     client.add_Ready
-        (fun () -> log_ Lgbt $"{fg.gn}\o/ Ready!{fg.rst}")
+        (fun () -> log_ Lgbt $"{fg.gn}\o/ Ready!{fg.rst} - {startup_timer.ElapsedMilliseconds}ms")
 
 
     // message events
@@ -169,7 +169,10 @@ task {
         (fun message ->
             match message.Channel with
             | :? SocketDMChannel ->
-                log_ Evnt $"Got DM:\n{message.Author}\n{message.Content}"
+                if message.Author.Id <> client.CurrentUser.Id then
+                    log_ Evnt $"Got DM:\n{message.Author}\n{message.Content}"
+                else
+                    Task.CompletedTask
             | :? SocketTextChannel as c ->
                 logbote.handle_guild_event (c.Guild, Wrap.Events.ChannelTextMessage (c, message))
             | _ ->

@@ -228,7 +228,7 @@ let moderation =
     // at startup, release anyone left behind and start release tasks
     fun ctx (GuildReady) -> task {
         let! memelords = ctx.bot.db_get_guild_memelords ctx.guild
-        Log.log Log.Info $"{memelords.Length} memelord sessions in {ctx.bot.nice_guild_name ctx.guild}"
+        Log.log_nest 2 Log.Info $"{memelords.Length} memelord sessions in {ctx.bot.nice_guild_name ctx.guild}"
         for memelord in memelords do
             match memelord.release_at with
             | Some time when time < DateTimeOffset.Now -> // finished

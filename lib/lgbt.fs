@@ -90,6 +90,7 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
 
     do
         api.add_endpoint("/fetch_report", fun ctx -> task {
+            
             if not(ctx.Request.Query.ContainsKey "user_id") then
                 return Results.BadRequest()
             else
@@ -99,7 +100,9 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
             else
             let! user = this.get_user user_id
             let! report = this.fetch_user_report user
-            return Results.Ok (System.Text.Json.JsonSerializer.Serialize report)
+            ctx.Response.Headers.ContentType <- "application/json"
+            do! ctx.Response.WriteAsJsonAsync report
+            return Results.Ok()
         })
     
 
