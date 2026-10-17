@@ -92,17 +92,15 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
         api.add_endpoint("/fetch_report", fun ctx -> task {
             
             if not(ctx.Request.Query.ContainsKey "user_id") then
-                return Results.BadRequest()
+                return! Results.BadRequest().ExecuteAsync ctx
             else
             let ok, user_id = UInt64.TryParse (ctx.Request.Query["user_id"])
             if not ok then
-                return Results.BadRequest()
+                return! Results.BadRequest().ExecuteAsync ctx
             else
             let! user = this.get_user user_id
             let! report = this.fetch_user_report user
-            ctx.Response.Headers.ContentType <- "application/json"
-            do! ctx.Response.WriteAsJsonAsync report
-            return Results.Ok()
+            return! Results.Json(report).ExecuteAsync ctx
         })
     
 

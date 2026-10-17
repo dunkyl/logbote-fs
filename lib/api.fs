@@ -18,7 +18,7 @@ let ws_recieve_message (ws: WebSocket) = task {
     let buf = Array.zeroCreate 4096 |> ArraySegment
     use out_stream = new IO.MemoryStream()
     let mutable more = true
-    while more do
+    while more && not ws.CloseStatus.HasValue do
         let! r = ws.ReceiveAsync(buf, CancellationToken.None)
         out_stream.Write(buf.Slice(0, r.Count))
         more <- r.EndOfMessage
@@ -34,6 +34,7 @@ type Api(port: int) =
         let _ = builder.Logging.ClearProviders()
         builder.Build()
     do
+        let _ = server.UseWebSockets(WebSocketOptions(KeepAliveTimeout = TimeSpan.FromSeconds 5L))
         // auth middleware
         let allowed = IO.File.ReadAllLines "auth/api.txt" >>= UTF8.GetBytes
         let token_is_ok (given: string) =
@@ -49,26 +50,41 @@ type Api(port: int) =
                     let ok, tok = http_ctx.Request.Headers.TryGetValue "token"
                     task {
                         let timer = System.Diagnostics.Stopwatch.StartNew()
-                        if ok && token_is_ok tok[0] then
-                            do! req_fn.Invoke http_ctx
-                        else
-                            do! Results.Unauthorized().ExecuteAsync http_ctx
-                        log Wskt $"{http_ctx.Request.Path} {from} -> {http_ctx.Response.StatusCode} {timer.ElapsedMilliseconds}ms"
+                        try
+                            if ok && token_is_ok tok[0] then
+                                do! req_fn.Invoke http_ctx
+                            else
+                                do! Results.Unauthorized().ExecuteAsync http_ctx
+                            let status_col =
+                                match http_ctx.Response.StatusCode/100 with
+                                | 2 -> fg.gn
+                                | 4 -> fg.yl
+                                | 5 -> fg.rd
+                                | _ -> fg.rst
+                            log Wskt $"{http_ctx.Request.Path} {from} -> {status_col}{http_ctx.Response.StatusCode}{fg.rst} {timer.ElapsedMilliseconds}ms"
+                        with
+                        | e ->
+                            log Errr $"{http_ctx.Request.Path} {from} -> {fg.rd}500{fg.rst} {timer.ElapsedMilliseconds}ms:\n{e}"
                     }
             )
         )
-        let _ = server.MapGet("/", RequestDelegate(fun r -> task {
-            let! ws = r.WebSockets.AcceptWebSocketAsync()
+        let _ = server.MapGet("/", RequestDelegate(fun ctx -> task {
+            if not ctx.WebSockets.IsWebSocketRequest then
+                do! Results.BadRequest().ExecuteAsync ctx 
+            else
+                
+            let from = ctx.Request.Headers["X-Forwarded-For"]
+            let! ws = ctx.WebSockets.AcceptWebSocketAsync()
             try
                 connections.Add ws
-                Log.log Log.Wskt $"Remote connected: {r.Connection.RemoteIpAddress}"
-                while ws.State = WebSocketState.Open do
+                Log.log Log.Wskt $"WS connected: {from}"
+                while not ws.CloseStatus.HasValue do
                     let! msg = ws_recieve_message ws
-                    Log.log Log.Wskt $"message from {r.Connection.RemoteIpAddress}:\n{msg}"
+                    Log.log Log.Wskt $"message from {from}:\n{msg}"
             with
             | _ -> ()
             let _ = connections.Remove ws
-            Log.log Log.Wskt $"Remote disconnected: {r.Connection.RemoteIpAddress}"
+            Log.log Log.Wskt $"WS disconnected: {from}"
         }))
 
         Console.CancelKeyPress.AddHandler(fun _ _ ->

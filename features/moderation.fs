@@ -357,6 +357,7 @@ let moderation =
         .arg(Arg.text "reason" "Reason for ban" 3 512)
         .fn(fun ctx user reason -> task {
             let mutable ok = false
+            do! ctx.invocation.DeferAsync()
             try
                 let! _ = user.SendMessageAsync(
                     String.concat "\n" [
@@ -375,9 +376,9 @@ let moderation =
             do! ctx.guild.AddBanAsync(user, reason = reason)
 
             if ok then
-                do! ctx.public_1st $"✅ Banned {Formats.Username user} and told their reason."
+                do! ctx.public_followup $"✅ Banned {Formats.Username user} and told their reason."
             else
-                do! ctx.public_1st $"🈲 Banned {Formats.Username user}, but couldn't DM this user the reason."
+                do! ctx.public_followup $"🈲 Banned {Formats.Username user}, but couldn't DM this user the reason."
         })
         
     cmd("ban_nonmember", "Ban a user who maybe isn't in the server")
