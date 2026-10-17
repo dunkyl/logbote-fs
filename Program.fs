@@ -22,6 +22,13 @@ type ConfigSchema = Map<uint64, {|
     moderation: Features.Moderation.ModerationConfig option
 |}>
 
+let expect_config_file path =
+    if IO.File.Exists path then
+        path
+    else
+        printfn $"No '{path}' found; see README"
+        exit 1
+
 task {
     let startup_timer = System.Diagnostics.Stopwatch.StartNew() 
     let col = [fg_8b 220; fg_8b 148; fg_8b 80; fg_8b 111; fg_8b 141; fg_8b 177; fg_8b 213; fg.bl; fg.lt.wt]
@@ -87,11 +94,19 @@ task {
         MessageCacheSize = 10_000
     ))
     
-    let config_toml: Tomlyn.Model.TomlTable = Tomlyn.TomlSerializer.Deserialize(IO.File.ReadAllText "config.toml")
+    let config_toml: Tomlyn.Model.TomlTable = 
+        "config.toml"
+        |> expect_config_file
+        |> IO.File.ReadAllText
+        |> Tomlyn.TomlSerializer.Deserialize
 
     let config: Logbote.BotConfig = Toml.from_toml_obj config_toml 
 
-    let db_conn = (IO.File.ReadAllLines "./auth/db.txt")[0]
+    let db_conn = 
+        "./auth/db.txt"
+        |> expect_config_file
+        |> IO.File.ReadAllText
+        |> _.Trim()
     try 
         use db = Npgsql.NpgsqlDataSource.Create db_conn
         let! conn = db.OpenConnectionAsync()
@@ -102,8 +117,13 @@ task {
         // possible: psql is starting up after server restart (just wait and continue)
         log Errr $"Database poke fail:\n{e}"
         do! Task.Delay (TimeSpan.FromSeconds 15.)
+
+    let api_keys =
+        "auth/api.txt"
+        |> expect_config_file
+        |> IO.File.ReadAllLines
     
-    let logbote = Logbote.LGBT(client, config, db_conn)
+    let logbote = Logbote.LGBT(client, config, db_conn, api_keys)
 
     let already_setup_guilds = System.Collections.Generic.HashSet()
 
@@ -317,7 +337,7 @@ task {
                 Task.CompletedTask
             )
         
-    do! client.LoginAsync(TokenType.Bot, (IO.File.ReadAllLines "./auth/token.txt")[0])
+    do! client.LoginAsync(TokenType.Bot, (IO.File.ReadAllLines (expect_config_file "./auth/token.txt"))[0])
 
     log Lgbt $"Starup done in {startup_timer.ElapsedMilliseconds}ms"
     

@@ -76,7 +76,7 @@ let read_rows (reader: Data.Common.DbDataReader) = task {
 }
     
 // combo interface dor Discord, the database, and api
-type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: string) as this =
+type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: string, keys: string array) as this =
 
     let db = Npgsql.NpgsqlDataSource.Create connectionString
 
@@ -86,7 +86,7 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
     let command_fns = Dictionary<uint64, Dictionary<string, (SocketSlashCommand -> Task)>>()
     let wait_handlers = System.Collections.Generic.Dictionary<Pawprint.Pawprint, (int * SocketMessageComponent) -> Unit>()
     
-    let api = Api.Api 10041
+    let api = Api.Api(keys, 10041)
 
     do
         api.add_endpoint("/fetch_report", fun ctx -> task {
