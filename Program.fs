@@ -127,10 +127,15 @@ task {
 
     let already_setup_guilds = System.Collections.Generic.HashSet()
 
+    let mutable is_reconnecting_nicely = false
+
     // Gateway/system events
     client.add_Log (fun msg -> 
         let str = $"{msg.Source}: {msg.Message}"
         match msg.Source, msg.Message, msg.Severity, msg.Exception with
+        | "Gateway", _, _, :? GatewayReconnectException ->
+            is_reconnecting_nicely <- true
+            Task.CompletedTask
         | "Gateway", _, LogSeverity.Warning, :? System.Net.WebSockets.WebSocketException 
         | "Gateway", (
             "Ready" | "Connected" | "Connecting" | "Disconnected" | "Disconnecting"
@@ -154,8 +159,10 @@ task {
     
     client.add_GuildAvailable
         (fun guild ->
-            if config.ContainsKey guild.Id then
-                log Lgbt $"{fg.gn}[+] Guild:{fg.rst} {logbote.nice_guild_name guild}"
+            if is_reconnecting_nicely then
+                Task.CompletedTask
+            else if config.ContainsKey guild.Id then
+                log Lgbt $"{fg.gn}+ Guild:{fg.rst} {logbote.nice_guild_name guild}"
                 if already_setup_guilds.Add guild.Id then
                     task {
                         do! Feature.setup_guild logbote features guild (config_toml[$"{guild.Id}"] :?> Tomlyn.Model.TomlTable)
@@ -164,20 +171,31 @@ task {
                 else
                     Task.CompletedTask
             else
-                log Lgbt $"{fg.gn}Guild available:{fg.rst} {guild}\n{fg.lt.yl}(NOT CONFIGURED!){fg.rst}"
+                log Lgbt $"{fg.yl}+ Guild:{fg.rst} {guild} (NOT CONFIGURED)"
                 Task.CompletedTask
             )
     client.add_GuildUnavailable
-        (fun guild -> log_ Evnt $"{fg.rd}@.@ Guild unavailable:{fg.rst} {guild}")
+        (fun guild -> 
+            if not is_reconnecting_nicely then
+                log_ Evnt $"{fg.rd}@.@ Guild unavailable:{fg.rst} {guild}"
+            else
+                Task.CompletedTask
+        )
     client.add_Connected
-        (fun () -> log_ Lgbt $"{fg.gn}^_^ Connected!{fg.rst}")
+        (fun () -> 
+            if not is_reconnecting_nicely then
+                log_ Lgbt $"{fg.gn}^_^ Connected!{fg.rst}"
+            else
+                is_reconnecting_nicely <- false
+                log_ Lgbt $"{fg.gn}^_^ Reconnected!{fg.rst}"
+        )
     client.add_Disconnected
         (fun exn -> 
             match exn with
             | :? System.Net.WebSockets.WebSocketException ->
                 log_ Errr $"{fg.rd}>_< Disconnected:{fg.rst}"
             | :? Discord.WebSocket.GatewayReconnectException ->
-                log_ Evnt $":o Nice reconnect..."
+                log_ Errr $"{fg.yl}>_> Need to reconnect...:{fg.rst}"
             | _ ->
                 log_ Errr $"{fg.rd}>_< Disconnected:{fg.rst}\n{exn}")
     client.add_Ready
