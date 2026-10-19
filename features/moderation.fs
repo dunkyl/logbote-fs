@@ -5,6 +5,7 @@ open Formats
 open System
 open System.Threading
 open System.Threading.Tasks
+open System.Collections.Generic
 
 open Discord
 open Discord.WebSocket
@@ -12,6 +13,7 @@ open Discord.WebSocket
 open Wrap.Events
 open Feature
 open Logbote
+open Log
 
 type Punishment =
 | Snailtime of minutes: int
@@ -58,7 +60,7 @@ let snail_message lang mention is_returning reason length =
     | _ -> failwith $"unimpl lang {lang}"
 
 
-let release_tasks = System.Collections.Generic.Dictionary<(uint64 * uint64), (CancellationTokenSource * Task)>()
+let release_tasks = Dictionary<(uint64 * uint64), (CancellationTokenSource * Task)>()
 
 let release_memelord (bot: LGBT) (channel: uint64) (role_id) (guild_id) (user_id) = task {
     do! bot.db_remove_memelord guild_id user_id
@@ -75,9 +77,9 @@ let start_release_task (bot: LGBT) channel (role_id) (guild_id) (user_id) releas
     release_tasks.Add(
         (guild_id, user_id),
         (cancel, task {
-            Log.log Log.Info $"Start memelord session:\n{(guild_id, user_id)} ending at {release_at}"
+            log Info $"Start memelord session:\n{(guild_id, user_id)} ending at {release_at}"
             do! Task.Delay(release_at - DateTimeOffset.Now, cancel.Token)
-            Log.log Log.Info $"End memelord session:\n{(guild_id, user_id)}"
+            log Info $"End memelord session:\n{(guild_id, user_id)}"
             do! release_memelord bot channel role_id guild_id user_id
             let _ = release_tasks.Remove((guild_id, user_id))
             ()
@@ -108,7 +110,7 @@ let apply_punishment (ctx: GuildCmdContext<_>) (user: SocketGuildUser) (punishme
                     let _, (cancel, _) = release_tasks.Remove((ctx.guild.Id, user.Id))
                     cancel.Cancel()
                 else
-                    Log.log Log.Warn $"No memelord release task for waiting memelord:\n{session}"
+                    log Warn $"No memelord release task for waiting memelord:\n{session}"
             // reset/restart their session with new info
             do! ctx.bot.db_remove_memelord ctx.guild.Id user.Id
             do! ctx.bot.db_create_memelord ctx.guild user minutes reason 
@@ -228,16 +230,16 @@ let moderation =
     // at startup, release anyone left behind and start release tasks
     fun ctx (GuildReady) -> task {
         let! memelords = ctx.bot.db_get_guild_memelords ctx.guild
-        Log.log_nest 2 Log.Info $"{memelords.Length} memelord sessions in {ctx.bot.nice_guild_name ctx.guild}"
+        log_nest 2 Info $"{memelords.Length} memelord sessions in {ctx.bot.nice_guild_name ctx.guild}"
         for memelord in memelords do
             match memelord.release_at with
             | Some time when time < DateTimeOffset.Now -> // finished
-                Log.log_nest 1 Log.Info $"Memelord finish since last run:\n{memelord}"
+                log_nest 1 Info $"Memelord finish since last run:\n{memelord}"
                 do! release_memelord ctx.bot ctx.cfg.snail_time_channel ctx.cfg.memelord_role memelord.guild_id memelord.user_id
             | Some time  -> // left before end?
                 let! member_ = ctx.bot.get_member_async ctx.guild.Id memelord.user_id
                 if member_.IsNone then
-                    Log.log_nest 1 Log.Info $"Memelord left since last run:\n{memelord}"
+                    log_nest 1 Info $"Memelord left since last run:\n{memelord}"
                     do! ctx.bot.db_reset_memelord_to_pending ctx.guild memelord.user_id
                 else
                     start_release_task ctx.bot ctx.cfg.snail_time_channel ctx.cfg.memelord_role memelord.guild_id memelord.user_id time
@@ -263,7 +265,7 @@ let moderation =
                 let _, (cancel, _) = release_tasks.Remove((ctx.guild.Id, user.Id))
                 cancel.Cancel()
             else
-                Log.log Log.Warn $"No memelord release task for waiting memelord:\n{memelord}"
+                log Warn $"No memelord release task for waiting memelord:\n{memelord}"
         | _ -> ()
     }
 
@@ -331,7 +333,7 @@ let moderation =
             let cmpt, itxn_task = 
                 ctx.bot.waitable_itxn(fun id builder ->
                     builder.WithActionRow [|
-                        SelectMenuBuilder($"{id}-0").WithOptions (System.Collections.Generic.List [
+                        SelectMenuBuilder($"{id}-0").WithOptions (List [
                             for i, w in Seq.indexed warns do
                                 SelectMenuOptionBuilder($"{w.level} - {w.reason}", $"{i}")
                         ]) :> IMessageComponentBuilder

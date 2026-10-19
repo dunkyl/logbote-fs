@@ -2,10 +2,9 @@ module Api
 
 open System
 open System.Threading
-open System.Threading.Tasks
-open type System.Text.Encoding
-open System.Security.Cryptography
 open System.Net.WebSockets
+open System.Security.Cryptography
+open type System.Text.Encoding
 
 open Microsoft.AspNetCore.Builder
 open Microsoft.AspNetCore.Http
@@ -77,14 +76,14 @@ type Api(keys: string array, port: int) =
             let! ws = ctx.WebSockets.AcceptWebSocketAsync()
             try
                 connections.Add ws
-                Log.log Log.Wskt $"WS connected: {from}"
+                log Wskt $"WS connected: {from}"
                 while not ws.CloseStatus.HasValue do
                     let! msg = ws_recieve_message ws
-                    Log.log Log.Wskt $"message from {from}:\n{msg}"
+                    log Wskt $"message from {from}:\n{msg}"
             with
             | _ -> ()
             let _ = connections.Remove ws
-            Log.log Log.Wskt $"WS disconnected: {from}"
+            log Wskt $"WS disconnected: {from}"
         }))
 
         Console.CancelKeyPress.AddHandler(fun _ _ ->
@@ -92,7 +91,7 @@ type Api(keys: string array, port: int) =
             )
         
         let _ = server.StartAsync()
-        Log.log Log.Wskt $"Started server"
+        log Wskt $"Started server"
         ()
 
     member this.broadcast (msg: string) = task {

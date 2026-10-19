@@ -84,7 +84,7 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
 
     let event_handlers = Dictionary<uint64, (obj -> Task) ResizeArray>()
     let command_fns = Dictionary<uint64, Dictionary<string, (SocketSlashCommand -> Task)>>()
-    let wait_handlers = System.Collections.Generic.Dictionary<Pawprint.Pawprint, (int * SocketMessageComponent) -> Unit>()
+    let wait_handlers = Dictionary<Pawprint.Pawprint, (int * SocketMessageComponent) -> Unit>()
     
     let api = Api.Api(keys, 10041)
 
@@ -188,7 +188,7 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
             let _ = cmpt.DeferAsync()
             ()
         else
-            Log.log Log.Warn $"Orphan wait handler {id}"
+            log Warn $"Orphan wait handler {id}"
             
     member this.handle_component_interaction (cmpt: SocketMessageComponent) =
         let id, index = cmpt.Data.CustomId |> split2 "-"

@@ -10,7 +10,7 @@ type Tag =
 | Warn
 | Feat
 | Cmnd
-| Evnt
+| Dsrd
 | Wskt
 
 let fg_rgb r g b =
@@ -54,12 +54,19 @@ let fg_orange = fg_8b 99
 
 let log_mailbox = new MailboxProcessor<(Tag * string)>(
     fun mailbox -> async {
+        let mutable last_timestamp = ""
         while true do
             let! tag, msg = mailbox.Receive()
             let now = DateTime.Now
-            let time_stamp =
-                // $"{now.Year}/%02d{now.Month}/%02d{now.Day} %02d{now.Hour}:%02d{now.Minute}:%02d{now.Second}"
-                $"%02d{now.Hour}h%02d{now.Minute}:%02d{now.Second}"
+            let stamp =
+                $"%02d{now.Month}/%02d{now.Day} %02d{now.Hour}:%02d{now.Minute}:%02d{now.Second}"
+                // $"%02d{now.Hour}h%02d{now.Minute}:%02d{now.Second}"
+            let stamp =
+                if stamp = last_timestamp then
+                    String.replicate stamp.Length " "
+                else
+                    last_timestamp <- stamp
+                    stamp
             let lines = msg.Split '\n'
             let level_stamp =
                 match tag with
@@ -69,11 +76,10 @@ let log_mailbox = new MailboxProcessor<(Tag * string)>(
                 | Feat -> $"{fg_8b 177}[FEAT]{fg.rst}"
                 | Warn -> $"{fg.lt.yl}[WARN]{fg.rst}"
                 | Cmnd -> $"{fg_8b 208}[CMND]{fg.rst}"
-                | Evnt -> $"{fg_8b 101}[EVNT]{fg.rst}"
+                | Dsrd -> $"{fg_8b 63}[DSRD]{fg.rst}"
                 | Wskt -> $"{fg.lt.cn}[WSKT]{fg.rst}"
-            printfn $"{time_stamp} {level_stamp} {lines[0]}"
+            printfn $"{stamp} {level_stamp} {lines[0]}"
             for line in lines[1..] do
-                // printfn $"                         {fg_grey}.{fg_reset} {line}"
                 printfn $"              {fg.bk}|{fg.rst} {line}"
             printf $"{fg.rst}"
     })
@@ -83,7 +89,7 @@ let mutable last_log_time = DateTime.Now
 let log tag (msg: string) =
     log_mailbox.Post (tag, msg)
 
-let log_ level msg = log level msg; Task.CompletedTask
+// let log_ level msg = log level msg; Task.CompletedTask
 
 let log_nest level tag (msg: string) =
     let indent line = String.replicate level "  " + line

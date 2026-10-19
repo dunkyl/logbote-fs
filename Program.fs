@@ -1,6 +1,8 @@
-﻿open System.Threading.Tasks
+﻿open System
 open System.Text.Json
-open System
+open System.Threading.Tasks
+open System.Net.WebSockets
+
 open Discord
 open Discord.WebSocket
 
@@ -110,7 +112,7 @@ task {
     try 
         use db = Npgsql.NpgsqlDataSource.Create db_conn
         let! conn = db.OpenConnectionAsync()
-        log Info $"Database OK {conn.ServerVersion}"
+        log Lgbt $"Database OK {conn.ServerVersion}"
         do! conn.CloseAsync()
     with
     | :? Npgsql.NpgsqlException as e ->
@@ -125,235 +127,183 @@ task {
     
     let logbote = Logbote.LGBT(client, config, db_conn, api_keys)
 
-    let already_setup_guilds = System.Collections.Generic.HashSet()
+    let mutable already_setup_guilds = Set.empty
 
     let mutable is_reconnecting_nicely = false
 
     // Gateway/system events
-    client.add_Log (fun msg -> 
+    client.add_Log(fun msg -> task {
         let str = $"{msg.Source}: {msg.Message}"
         match msg.Source, msg.Message, msg.Severity, msg.Exception with
         | "Gateway", _, _, :? GatewayReconnectException ->
             is_reconnecting_nicely <- true
-            Task.CompletedTask
-        | "Gateway", _, LogSeverity.Warning, :? System.Net.WebSockets.WebSocketException 
+        | "Gateway", _, LogSeverity.Warning, :? WebSocketException 
+        | "Gateway", _, LogSeverity.Info, null
         | "Gateway", (
             "Ready" | "Connected" | "Connecting" | "Disconnected" | "Disconnecting"
             ), _, _ ->
             // reported in other handlers
-            Task.CompletedTask
-        | "Gateway", _, LogSeverity.Error, (:? System.Net.WebSockets.WebSocketException as e) ->
+            ()
+        | "Gateway", _, LogSeverity.Error, (:? WebSocketException as e) ->
             let info = [ for k in e.Data.Keys do $"{k}: {e.Data[k]}" ]
-            log_ Errr $"{e.Message} {e.ErrorCode}\n{info}\n{e.InnerException}\n{e.HelpLink}"
-        | _, _, LogSeverity.Info, null -> // gateway info usually
-            log_ Info str
+            log Errr $"{e.Message} {e.ErrorCode}\n{info}\n{e.InnerException}\n{e.HelpLink}"
+        | _, _, LogSeverity.Info, null ->
+            log Info str
         | _, _, LogSeverity.Warning, null -> 
-            log_ Warn str
+            log Warn str
         | _, _, LogSeverity.Error, null -> 
-            log_ Errr str
+            log Errr str
         | _, _, _, null -> // non-exception other??
-            log_ Info $"{str} (other severity {msg.Severity})"
+            log Info $"{str} (other severity {msg.Severity})"
         | _, _, _, exn ->
-            log_ Errr $"{str} ({msg.Severity})\n{exn}"
-    )
+            log Errr $"{str} ({msg.Severity})\n{exn}"
+    })
     
-    client.add_GuildAvailable
-        (fun guild ->
-            if is_reconnecting_nicely then
-                Task.CompletedTask
-            else if config.ContainsKey guild.Id then
-                log Lgbt $"{fg.gn}+ Guild:{fg.rst} {logbote.nice_guild_name guild}"
-                if already_setup_guilds.Add guild.Id then
-                    task {
-                        do! Feature.setup_guild logbote features guild (config_toml[$"{guild.Id}"] :?> Tomlyn.Model.TomlTable)
-                        do! logbote.handle_guild_event (guild, Wrap.Events.GuildReady)
-                    }
-                else
-                    Task.CompletedTask
+    client.add_GuildAvailable(fun guild -> task {
+        if not is_reconnecting_nicely then
+            if config.ContainsKey guild.Id then
+                log Dsrd $"{fg.gn}+ Guild:{fg.rst} {logbote.nice_guild_name guild}"
+                if not (already_setup_guilds.Contains guild.Id) then
+                    already_setup_guilds <- already_setup_guilds.Add guild.Id
+                    let guild_config = config_toml[$"{guild.Id}"] :?> Tomlyn.Model.TomlTable
+                    do! Feature.setup_guild logbote features guild guild_config
+                    do! logbote.handle_guild_event (guild, Wrap.Events.GuildReady)
             else
-                log Lgbt $"{fg.yl}+ Guild:{fg.rst} {guild} (NOT CONFIGURED)"
-                Task.CompletedTask
-            )
-    client.add_GuildUnavailable
-        (fun guild -> 
-            if not is_reconnecting_nicely then
-                log_ Evnt $"{fg.rd}@.@ Guild unavailable:{fg.rst} {guild}"
-            else
-                Task.CompletedTask
-        )
-    client.add_Connected
-        (fun () -> 
-            if not is_reconnecting_nicely then
-                log_ Lgbt $"{fg.gn}^_^ Connected!{fg.rst}"
-            else
-                is_reconnecting_nicely <- false
-                log_ Lgbt $"{fg.gn}^_^ Reconnected!{fg.rst}"
-        )
-    client.add_Disconnected
-        (fun exn -> 
-            match exn with
-            | :? System.Net.WebSockets.WebSocketException ->
-                log_ Errr $"{fg.rd}>_< Disconnected:{fg.rst}"
-            | :? Discord.WebSocket.GatewayReconnectException ->
-                log_ Errr $"{fg.yl}>_> Need to reconnect...:{fg.rst}"
-            | _ ->
-                log_ Errr $"{fg.rd}>_< Disconnected:{fg.rst}\n{exn}")
-    client.add_Ready
-        (fun () -> log_ Lgbt $"{fg.gn}\o/ Ready!{fg.rst} - {startup_timer.ElapsedMilliseconds}ms")
+                log Dsrd $"{fg.yl}+ Guild:{fg.rst} {guild} (NOT CONFIGURED)"
+    })
+    client.add_GuildUnavailable(fun guild -> task {
+        if not is_reconnecting_nicely then
+            log Dsrd $"{fg.rd}@.@ Guild unavailable:{fg.rst} {guild}"
+    })
+    client.add_Connected(fun () -> task {
+        if not is_reconnecting_nicely then
+            log Dsrd $"{fg.gn}^_^ Connected!{fg.rst}"
+        else
+            is_reconnecting_nicely <- false
+            log Dsrd $"{fg.gn}^_^ Reconnected!{fg.rst}"
+    })
+    client.add_Disconnected(fun exn -> task {
+        match exn with
+        | :? System.Net.WebSockets.WebSocketException ->
+            log Errr $"{fg.rd}>_< Disconnected:{fg.rst}"
+        | :? Discord.WebSocket.GatewayReconnectException ->
+            log Errr $"{fg.yl}>_> Need to reconnect...:{fg.rst}"
+        | _ ->
+            log Errr $"{fg.rd}>_< Disconnected:{fg.rst}\n{exn}"
+    })
+    client.add_Ready(fun () -> task {
+        log Lgbt $"{fg.gn}\o/ Ready!{fg.rst} - {startup_timer.ElapsedMilliseconds}ms"
+    })
 
 
     // message events
-    client.add_MessageReceived
-        (fun message ->
-            match message.Channel with
+    client.add_MessageReceived(fun message -> task {
+        match message.Channel with
+        | :? SocketDMChannel ->
+            if message.Author.Id <> client.CurrentUser.Id then
+                log Dsrd $"Got DM:\n{message.Author}\n{message.Content}"
+        | :? SocketTextChannel as c ->
+            do! logbote.handle_guild_event (c.Guild, Wrap.Events.ChannelTextMessage (c, message))
+        | _ ->
+            failwith $"TODO messag from channel type: {message.Channel}"
+    })
+    client.add_MessageDeleted(fun message _ -> task {
+        if message.HasValue then
+            let message2 = message.Value
+            match message2.Channel with
             | :? SocketDMChannel ->
-                if message.Author.Id <> client.CurrentUser.Id then
-                    log_ Evnt $"Got DM:\n{message.Author}\n{message.Content}"
-                else
-                    Task.CompletedTask
+                log Dsrd $"Deleted DM:\n{message2.Author}\n{message2.Content}"
             | :? SocketTextChannel as c ->
-                logbote.handle_guild_event (c.Guild, Wrap.Events.ChannelTextMessage (c, message))
+                do! logbote.handle_guild_event (c.Guild, Wrap.Events.MessageDeleted (message2))
             | _ ->
-                failwith $"TODO messag from channel type: {message.Channel}"
-            
-        )
-    client.add_MessageDeleted
-        (fun message _ ->
-            if message.HasValue then
-                let message2 = message.Value
-                match message2.Channel with
+                failwith $"TODO deleted messag from channel type: {message2.Channel}"
+    })
+    client.add_MessageUpdated(fun old_message message _ -> task {
+        if old_message.HasValue then
+            let old = old_message.Value.Content
+            if old <> message.Content then
+                match message.Channel with
                 | :? SocketDMChannel ->
-                    log_ Evnt $"Deleted DM:\n{message2.Author}\n{message2.Content}"
+                    log Dsrd $"Edited DM:\n{message.Author}\n{old}\n{message.Content}"
                 | :? SocketTextChannel as c ->
-                    logbote.handle_guild_event (c.Guild, Wrap.Events.MessageDeleted (message2))
+                    do! logbote.handle_guild_event (c.Guild, Wrap.Events.MessageEdited (old, message))
                 | _ ->
-                    failwith $"TODO deleted messag from channel type: {message2.Channel}"
-            else
-                // log_ Info $"Deleted uncached message"
-                Task.CompletedTask
-        )
-    client.add_MessageUpdated
-        (fun old_message message _ ->
-            if old_message.HasValue then
-                let old = old_message.Value.Content
-                if old <> message.Content then
-                    match message.Channel with
-                    | :? SocketDMChannel ->
-                        log_ Evnt $"Edited DM:\n{message.Author}\n{old}\n{message.Content}"
-                    | :? SocketTextChannel as c ->
-                        logbote.handle_guild_event (c.Guild, Wrap.Events.MessageEdited (old, message))
-                    | _ ->
-                        failwith $"TODO messag edit from channel type: {message.Channel}"
-                else
-                    // e.g. new thread created "edits" og message
-                    Task.CompletedTask
-            else
-                // log_ Info $"edited uncached message"
-                Task.CompletedTask
-        )
+                    failwith $"TODO messag edit from channel type: {message.Channel}"
+    })
 
     // guild events
-    client.add_UserJoined
-        (fun user ->
-            // log Evnt $"[+] Member: {user}"
-            logbote.handle_guild_event (user.Guild, Wrap.Events.Join user)
-        )
-    client.add_GuildMemberUpdated
-        (fun old_user user -> task {
-            if old_user.HasValue then
-                if old_user.Value.Username <> user.Username then
-                    // log Evnt $"Username change: {user}"
-                    do! logbote.handle_guild_event (user.Guild, Wrap.Events.UsernameChange (old_user.Value.Username, user))
-        })
+    client.add_UserJoined(fun user ->
+        // log Evnt $"[+] Member: {user}"
+        logbote.handle_guild_event (user.Guild, Wrap.Events.Join user)
+    )
+    client.add_GuildMemberUpdated(fun old_user user -> task {
+        if old_user.HasValue then
+            if old_user.Value.Username <> user.Username then
+                // log Evnt $"Username change: {user}"
+                do! logbote.handle_guild_event (user.Guild, Wrap.Events.UsernameChange (old_user.Value.Username, user))
+    })
     let recent_bans = ResizeArray()
-    client.add_UserBanned
-        (fun user guild -> task {
-            recent_bans.Add (guild.Id, user.Id)
-            if recent_bans.Count > 10 then
-                recent_bans.RemoveAt 0
-            log Evnt $"[🖨️] Ban: {guild} {user}"
-            let! ban = guild.GetBanAsync user.Id
-            if (ban.Reason |> null_as_option |? "").StartsWith "NetBan - " then
-                () // reported by /netban
-            else
-            do! logbote.handle_guild_event (guild, Wrap.Events.Ban(user, ban.Reason, Wrap.Events.BanMetadata.RegularBan))
-        })
-    client.add_UserUnbanned
-        (fun user guild -> task {
-            log Evnt $"[🈚] Unban: {guild} {user}"
-            do! logbote.handle_guild_event (guild, Wrap.Events.Unban user)
-        })
+    client.add_UserBanned(fun user guild -> task {
+        recent_bans.Add (guild.Id, user.Id)
+        if recent_bans.Count > 10 then
+            recent_bans.RemoveAt 0
+        log Dsrd $"[🖨️] Ban: {guild} {user}"
+        let! ban = guild.GetBanAsync user.Id
+        if (ban.Reason |> null_as_option |? "").StartsWith "NetBan - " then
+            () // reported by /netban
+        else
+        do! logbote.handle_guild_event (guild, Wrap.Events.Ban(user, ban.Reason, Wrap.Events.BanMetadata.RegularBan))
+    })
+    client.add_UserUnbanned(fun user guild -> task {
+        log Dsrd $"[🈚] Unban: {guild} {user}"
+        do! logbote.handle_guild_event (guild, Wrap.Events.Unban user)
+    })
     let recent_kicks = ResizeArray()
-    client.add_AuditLogCreated
-        (fun audit guild -> 
-            match audit.Data with
-            | :? SocketKickAuditLogData as data ->
-                log Evnt $"Audit kick: {guild} {data.Target}"
-                recent_kicks.Add(guild.Id, data.Target.Id, audit.User)
-                if recent_kicks.Count > 10 then
-                    recent_kicks.RemoveAt 0
-            | _ -> ()
-            Task.CompletedTask
-        )
-    client.add_UserLeft
-        (fun guild user ->
-            let _ = task {
-                // log Evnt $"[-] Member: {guild} {user}"
-                do! Task.Delay (TimeSpan.FromSeconds 1L)
-                if recent_bans.Contains (guild.Id, user.Id) then
-                    let _ = recent_bans.Remove (guild.Id, user.Id)
-                    ()
-                else 
-                    match Seq.tryFind (fun (g, u, _) -> guild.Id = g && user.Id = u) recent_kicks with
-                    | Some (_, _, mod_) ->
-                        let _ = recent_kicks.Remove (guild.Id, user.Id, mod_)
-                        do! logbote.handle_guild_event (guild, Wrap.Events.Kick(user, mod_))
-                    | _ ->
-                        do! logbote.handle_guild_event (guild, Wrap.Events.Leave user)
-            }
-            Task.CompletedTask
-        )
+    client.add_AuditLogCreated(fun audit guild -> 
+        match audit.Data with
+        | :? SocketKickAuditLogData as data ->
+            log Dsrd $"Audit kick: {guild} {data.Target}"
+            recent_kicks.Add(guild.Id, data.Target.Id, audit.User)
+            if recent_kicks.Count > 10 then
+                recent_kicks.RemoveAt 0
+        | _ -> ()
+        Task.CompletedTask
+    )
+    client.add_UserLeft(fun guild user ->
+        let _ = task {
+            // log Evnt $"[-] Member: {guild} {user}"
+            do! Task.Delay (TimeSpan.FromSeconds 1L)
+            if recent_bans.Contains (guild.Id, user.Id) then
+                let _ = recent_bans.Remove (guild.Id, user.Id)
+                ()
+            else 
+                match Seq.tryFind (fun (g, u, _) -> guild.Id = g && user.Id = u) recent_kicks with
+                | Some (_, _, mod_) ->
+                    let _ = recent_kicks.Remove (guild.Id, user.Id, mod_)
+                    do! logbote.handle_guild_event (guild, Wrap.Events.Kick(user, mod_))
+                | _ ->
+                    do! logbote.handle_guild_event (guild, Wrap.Events.Leave user)
+        }
+        Task.CompletedTask
+    )
 
     // app events
-    // client.add_ApplicationCommandCreated
-    //     (fun cmd -> log_ Evnt $"{fg.gn}Command created:{fg.rst} /{cmd.Name}")
-    // client.add_ApplicationCommandUpdated
-    //     (fun cmd -> log_ Evnt $"{fg.gn}Command updated:{fg.rst} /{cmd.Name}")
-    // client.add_ApplicationCommandUpdated
-    //     (fun cmd -> log_ Evnt $"{fg.rd}Command deleted:{fg.rst} /{cmd.Name}")
-    client.add_SlashCommandExecuted
-        (fun cmd_inv -> task {
-            let _ = logbote.handle_command cmd_inv
-            ()
-        })
-    // client.add_AutocompleteExecuted
-    //     (fun autocomplete ->
-    //         log Cmnd $"{fg.lt.cn}Autocomplete:{fg.rst} {autocomplete}"
-    //         Task.CompletedTask
-    //         )
-    // client.add_ModalSubmitted
-    //     (fun modal ->
-    //         log Cmnd $"{fg.gn}Modal:{fg.rst} {modal}"
-    //         Task.CompletedTask
-    //         )
-    // client.add_ButtonExecuted
-    //     (fun btn ->
-    //         log Cmnd $"{fg.gn}Button:{fg.rst} {btn}"
-    //         Task.CompletedTask
-    //         )
-    client.add_InteractionCreated
-        (fun itxn ->
-            match itxn with
-            | :? SocketMessageComponent as cmpt ->
-                task {
-                    log Cmnd $"{fg.gn}Compnent interaction:{fg.rst} {cmpt}\n{cmpt.Data.CustomId}"
-                    logbote.handle_component_interaction cmpt
-                }
-            | :? SocketSlashCommand -> Task.CompletedTask
-            | _ ->
-                log Cmnd $"{fg.gn}Iteraction?:{fg.rst} {itxn}"
-                Task.CompletedTask
-            )
+    client.add_SlashCommandExecuted(fun cmd_inv -> task {
+        let _ = logbote.handle_command cmd_inv
+        ()
+    })
+    client.add_InteractionCreated(fun itxn ->
+        match itxn with
+        | :? SocketMessageComponent as cmpt ->
+            task {
+                log Cmnd $"{fg.gn}Compnent interaction:{fg.rst} {cmpt}\n{cmpt.Data.CustomId}"
+                logbote.handle_component_interaction cmpt
+            }
+        | :? SocketSlashCommand -> Task.CompletedTask
+        | _ ->
+            log Cmnd $"{fg.gn}Iteraction?:{fg.rst} {itxn}"
+            Task.CompletedTask
+    )
         
     do! client.LoginAsync(TokenType.Bot, (IO.File.ReadAllLines (expect_config_file "./auth/token.txt"))[0])
 

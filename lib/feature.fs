@@ -2,13 +2,12 @@ module Feature
 
 open System
 open System.Threading.Tasks
-open System.Collections.Generic
 
 open Discord
 open Discord.WebSocket
 
-open Log
 open Logbote
+open Log
 
 type GenericContext<'config> = {
     guild: SocketGuild
@@ -120,7 +119,7 @@ type GuildFeature<'config> = {
                     do! this.event_handlers[event.GetType()] ctx event
                     let elapsed = watch.ElapsedMilliseconds
                     if elapsed > 200 then
-                        Log.log Log.Warn $"{elapsed}ms {event.GetType().Name} ({this.name}) in {bote.nice_guild_name guild}"
+                        log Warn $"{elapsed}ms {event.GetType().Name} ({this.name}) in {bote.nice_guild_name guild}"
                 }
             else
                 Task.CompletedTask
@@ -263,7 +262,7 @@ let setup_guild (bote: LGBT) (features: IGuildFeature list) (guild: SocketGuild)
                     |> Toml.from_toml_obj_ty feature.config_type
                 with
                 | :? Toml.MissingRequiredKey as e ->
-                    Log.log Log.Errr (
+                    log Errr (
                         $"Configuration for {feature.name}:\n"
                         + $"Missing key '{e.name}' of type {e.ty}"
                     )
