@@ -156,7 +156,7 @@ let warn_common (ctx: GuildCmdContext<_>) (user: IUser) severity reason = task {
     let _, punishment =
         ctx.cfg.levels
         |> Map.toSeq
-        |> filter (fun (threshold, _) -> threshold < new_level)
+        |> filter (fun (threshold, _) -> threshold <= new_level)
         >>= fun (threshold, pun) -> threshold, Some pun
         |> Seq.append [0, None]
         |> Seq.maxBy fst

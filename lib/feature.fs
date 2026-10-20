@@ -2,6 +2,7 @@ module Feature
 
 open System
 open System.Threading.Tasks
+open System.Collections.Generic
 
 open Discord
 open Discord.WebSocket

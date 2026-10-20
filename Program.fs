@@ -14,6 +14,7 @@ type HelpPermLevel =
 
 type GuildConfig_ = GuildConfig_ of Logbote.GuildConfig
 // TODO: merge schema with GuildConfig
+// TODO: merge schema for top level config (port?)
 type ConfigSchema = Map<uint64, {|
     name: string
     can_netban: bool
@@ -48,29 +49,6 @@ task {
         Features.Moderation.moderation
         // Features.Messagelog.messagelog
     ]
-
-    let help_data = [
-        for feature in features do {|
-            name = feature.name
-            desc = feature.desc
-            commands = [
-                for cmd in feature.commands do {|
-                    name = cmd.info.name
-                    desc = cmd.info.description
-                    perms = match cmd.info.default_required_guild_permissions with
-                            | Some GuildPermission.BanMembers -> Mods
-                            | Some x -> failwith $"todo cmd perm interpretation of {x}"
-                            | None -> Anyone
-                    args = cmd.info.options
-                |}
-            ]
-        |}
-    ]
-    let help_data_json = FSharp.Json.Json.serialize help_data
-    let old_help_data_json = try_read_file "help.json" |? ""
-    if help_data_json <> old_help_data_json then
-        log Lgbt "New help written"
-        IO.File.WriteAllText("help.json", help_data_json)
 
     let schema = Toml.schema_for typeof<ConfigSchema>
     schema.Add("$schema", "https://json-schema.org/draft/2020-12/schema")
@@ -142,8 +120,7 @@ task {
         | "Gateway", (
             "Ready" | "Connected" | "Connecting" | "Disconnected" | "Disconnecting"
             ), _, _ ->
-            // reported in other handlers
-            ()
+            () // reported in other handlers
         | "Gateway", _, LogSeverity.Error, (:? WebSocketException as e) ->
             let info = [ for k in e.Data.Keys do $"{k}: {e.Data[k]}" ]
             log Errr $"{e.Message} {e.ErrorCode}\n{info}\n{e.InnerException}\n{e.HelpLink}"

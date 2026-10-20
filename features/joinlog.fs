@@ -8,13 +8,10 @@ open Discord.WebSocket
 
 open Wrap.Events
 open Feature
-open Logbote
     
 type JoinlogConfig = {
     channel: uint64 // text channel
 }
-
-
 
 let joinlog = 
     feature<JoinlogConfig> 

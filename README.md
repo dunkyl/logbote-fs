@@ -1,14 +1,16 @@
 # Logbote
 
-Cog, feature, aspect, module, sector, division, dept, slab, section, service
+Discord bot for OSC-Adjacent servers.
 
-## Build requirements
+## Requirements
 
 - .NET 10 SDK (with ASP.NET)
+- PostgreSQL
 
-## Required config files
+## Config files
 
 - `config.toml`: see `config_example.toml`
-- `auth/db.txt`: database connection string, in a format like `Host=myserver;Username=mylogin;Password=mypass;Database=mydatabase`
+- `auth/db.txt`: database connection string, in a format like 
+  > `Host=myserver;Username=mylogin;Password=mypass;Database=mydatabase`
 - `auth/token.txt`: Discord bot token
-- `auth/api.txt`: list of valid tokens for logbote's api
+- `auth/api.txt`: list of valid tokens Logbote's api should accept

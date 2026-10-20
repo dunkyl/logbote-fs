@@ -7,8 +7,8 @@ open Tomlyn.Model
 
 type MissingRequiredKey (name, ty) =
     inherit exn()
-    member val name: string
-    member val ty: Type
+    member val name: string = name
+    member val ty: Type = ty
 
 module Util =
     let construct_list_of_t (t: Type) (items: obj list) =
