@@ -153,13 +153,13 @@ let warn_common (ctx: GuildCmdContext<_>) (user: IUser) severity reason = task {
     let! new_level = confirm_new_level ctx user severity
     do! ctx.bot.db_create_warning ctx.guild ctx.invocation.User user severity reason
 
-    let _, punishment =
+    let punishment =
         ctx.cfg.levels
         |> Map.toSeq
-        |> filter (fun (threshold, _) -> threshold <= new_level)
-        >>= fun (threshold, pun) -> threshold, Some pun
-        |> Seq.append [0, None]
-        |> Seq.maxBy fst
+        |> Seq.rev
+        |> Seq.tryFind (fun (threshold, _) -> threshold <= new_level)
+        >>= snd
+
     let pun_str =
         match punishment with
         | None ->

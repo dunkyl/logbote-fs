@@ -1,5 +1,7 @@
 module Features.Messagelog
 
+open System.Threading.Tasks
+
 open Discord
 
 open Formats
@@ -50,9 +52,9 @@ let messagelog =
         ()
     }
     
-    fun ctx (MessageEdited(old, msg)) -> task {
+    fun ctx (MessageEdited(old, msg)) ->
         if msg.Author.IsBot then
-            ()
+            Task.CompletedTask
         else
             
         let new_ = msg.Content
@@ -87,7 +89,7 @@ let messagelog =
             for line in after.Split '\n' do
                 "> " + if line = "" then "\u200b" else strip_links line
         ]
-        let _ = ctx.bot.send_long(ctx.cfg.channel, log)
-        ()
-    }
+        ctx.bot.send_long(ctx.cfg.channel, log)
+        
+    
 }

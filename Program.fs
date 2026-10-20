@@ -121,6 +121,8 @@ task {
             "Ready" | "Connected" | "Connecting" | "Disconnected" | "Disconnecting"
             ), _, _ ->
             () // reported in other handlers
+        | "Gateway", msg, _ , _ when msg.StartsWith "Unknown Channel" -> 
+            () // random old messages getting their embed reloaded?
         | "Gateway", _, LogSeverity.Error, (:? WebSocketException as e) ->
             let info = [ for k in e.Data.Keys do $"{k}: {e.Data[k]}" ]
             log Errr $"{e.Message} {e.ErrorCode}\n{info}\n{e.InnerException}\n{e.HelpLink}"
