@@ -122,6 +122,18 @@ let apply_punishment (ctx: GuildCmdContext<_>) (user: SocketGuildUser) (punishme
         do! ctx.bot.db_create_memelord ctx.guild user minutes reason 
         do! jail_member false (ctx.as_generic()) user false reason minutes
     | Ban ->
+        let! _ = user.SendMessageAsync(
+            String.concat "\n" [
+                $"You have been banned from **{ctx.guild}** with the following reason:"
+                $"> Accumulation of warnings"
+                $"> Last warning before ban: {reason}"
+                "(Do not reply to this DM, it isn't read)"
+                match ctx.cfg.appeal_link with 
+                | None -> ()
+                | Some link ->
+                    $"After taking some time to reflect on your actions, appeal your ban here: <{link}>"
+            ]
+        )
         do! user.BanAsync(reason = "Accumulation of warnings.")
 }
 
@@ -488,27 +500,45 @@ let moderation =
     cmd("unnetban", "unban a user from every server they were netbanned from")
         .required_permission(GuildPermission.BanMembers)
         .require_cfg(fun guild_cfg _ -> guild_cfg.can_netban)
-        .arg(Arg.user "user" "User to unban everywhere")
+        .arg(Arg.text "user" "User to unban everywhere (ID or username)" 3 32)
         .arg(Arg.text "reason" "Reason for ban" 3 512)
-        .fn(fun ctx user reason -> task {
+        .fn(fun ctx user_str reason -> task {
+            let! user = ctx.bot.parse_user user_str
             if not ctx.guild_cfg.can_netban then
                 failwith "not allowed (desync'd commands?)"
             do! ctx.invocation.DeferAsync()
 
             let mutable ok = 0
+            let mutable net = 0
+            let mutable non_net = ResizeArray()
             for guild in ctx.bot.configured_guilds() do
                 match! guild.GetBanAsync user.Id with
                 | null -> ()
-                | ban when ban.Reason.ToLowerInvariant().Contains "netban" ->
-                    try
-                        do! guild.RemoveBanAsync(user, options = RequestOptions(AuditLogReason = $"Undo NetBan - {reason}"))
-                        ok <- ok + 1
-                    with
-                    | :? Discord.Net.HttpException as e ->
-                        do! ctx.public_followup $"❌ Failed unban on {ctx.bot.nice_guild_name guild}"
-                | _ -> ()
+                | ban ->
+                    let reason = ban.Reason |> null_as_option |? ""
+                    let is_netban = Logbote.RE_NETBAN.IsMatch reason || reason.EndsWith "BanNet network ban"
+                    if is_netban then
+                        net <- net + 1
+                        try
+                            do! guild.RemoveBanAsync(user, options = RequestOptions(AuditLogReason = $"Undo NetBan - {reason}"))
+                            ok <- ok + 1
+                        with
+                        | :? Discord.Net.HttpException as e ->
+                            do! ctx.public_followup $"❌ Failed unban on {ctx.bot.nice_guild_name guild}"
+                    else
+                        non_net.Add (ctx.bot.nice_guild_name guild)
 
-            do! ctx.public_followup $"🌐🈚 {Formats.Username user} was unbanned from {ok} servers."
+            let msg = 
+                if net = 0 then
+                    $"🌐🈚 {Formats.Username user} was unbanned from {ok} servers." 
+                else 
+                    $"❌ {Formats.Username user} wasn't netbanned anywhere??"
+                +
+                if non_net.Count = 0 then
+                    ""
+                else 
+                    "\n(but is still normal banned in: " + String.concat ", " non_net + ")"
+            do! ctx.public_followup msg
             
             do! ctx.bot.ws_broadcast (
                 {|

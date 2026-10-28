@@ -55,15 +55,22 @@ let fg_orange = fg_8b 99
 let log_mailbox = new MailboxProcessor<(Tag * string)>(
     fun mailbox -> async {
         let mutable last_timestamp = ""
+        let mutable last_date = DateTime.Now.Date
         while true do
             let! tag, msg = mailbox.Receive()
             let now = DateTime.Now
+            if now.Date <> last_date then
+                last_date <- now.Date
+                let line = String.replicate 60 "-"
+                let datestamp = $"%02d{now.Month}/%02d{now.Day}"
+                printfn $"%8s{datestamp} ------ {line}"
             let stamp =
-                $"%02d{now.Month}/%02d{now.Day} %02d{now.Hour}:%02d{now.Minute}:%02d{now.Second}"
-                // $"%02d{now.Hour}h%02d{now.Minute}:%02d{now.Second}"
+                // $"%02d{now.Month}/%02d{now.Day} %02d{now.Hour}:%02d{now.Minute}:%02d{now.Second}"
+                $"%02d{now.Hour}h%02d{now.Minute}:%02d{now.Second}"
             let stamp =
                 if stamp = last_timestamp then
-                    String.replicate stamp.Length " "
+                    // 12:24:06
+                      "        "
                 else
                     last_timestamp <- stamp
                     stamp

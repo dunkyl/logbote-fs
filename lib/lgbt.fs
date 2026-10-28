@@ -153,11 +153,20 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
                             ()
                         | :? UserCommandError as e ->
                             log Cmnd $"/{cmd_inv.CommandName} user error"
-                            let! _ = cmd_inv.FollowupAsync(
-                                $"❌ Error: {e.msg}",
-                                ephemeral = true,
-                                allowedMentions = AllowedMentions.None
-                            )
+                            if cmd_inv.HasResponded then
+                                let! _ = cmd_inv.FollowupAsync(
+                                    $"❌ Error: {e.msg}",
+                                    ephemeral = true,
+                                    allowedMentions = AllowedMentions.None
+                                )
+                                ()
+                            else
+                                let! _ = cmd_inv.RespondAsync(
+                                    $"❌ Error: {e.msg}",
+                                    ephemeral = true,
+                                    allowedMentions = AllowedMentions.None
+                                )
+                                ()
                             ()
                         | e ->
                             log Errr $"/{cmd_inv.CommandName} error\n{e}"
