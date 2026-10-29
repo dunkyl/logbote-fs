@@ -86,6 +86,6 @@
         }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "x-tombi-toml-version": "v1.0.0",
+    "x-tombi-toml-version": "v1.1.0",
     "title": "config"
 }

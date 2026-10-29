@@ -52,7 +52,7 @@ task {
 
     let schema = Toml.schema_for typeof<ConfigSchema>
     schema.Add("$schema", "https://json-schema.org/draft/2020-12/schema")
-    schema.Add("x-tombi-toml-version", "v1.0.0")
+    schema.Add("x-tombi-toml-version", "v1.1.0")
     schema.Add("title", "config")
     let schema_json = JsonSerializer.Serialize(schema, JsonSerializerOptions(WriteIndented = true, IndentSize = 4))
     let old_schema_json = try_read_file "config-schema.json" |? ""
