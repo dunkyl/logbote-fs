@@ -4,3 +4,4 @@ obj/
 auth/
 cache/
 config.toml
+backups/
