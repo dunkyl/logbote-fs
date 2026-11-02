@@ -530,9 +530,9 @@ let moderation =
 
             let msg = 
                 if net = 0 then
-                    $"🌐🈚 {Formats.Username user} was unbanned from {ok} servers." 
-                else 
                     $"❌ {Formats.Username user} wasn't netbanned anywhere??"
+                else 
+                    $"🌐🈚 {Formats.Username user} was unbanned from {ok} servers." 
                 +
                 if non_net.Count = 0 then
                     ""
