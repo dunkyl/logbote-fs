@@ -430,7 +430,11 @@ let moderation =
 
             let! sent_invite = task {
                 if mutual > 0 then
-                    let! invite = (ctx.guild.TextChannels |> Seq.head).CreateInviteAsync(
+                    let first_nonthread =
+                        ctx.guild.TextChannels
+                        |> Seq.filter (function | :? SocketThreadChannel -> true | _ -> false)
+                        |> Seq.head
+                    let! invite = first_nonthread.CreateInviteAsync(
                         maxAge = 24*60*6,
                         maxUses = 1,
                         isUnique = true
