@@ -45,7 +45,8 @@ type Api(keys: string array, port: int) =
         let _ = server.Use(fun req_fn -> 
             RequestDelegate(
                 fun http_ctx ->
-                    let from = http_ctx.Request.Headers["X-Forwarded-For"]
+                    // TODO: add to config
+                    let from = http_ctx.Request.Headers["CF-Connecting-IP"]
                     let ok, tok = http_ctx.Request.Headers.TryGetValue "token"
                     task {
                         let timer = System.Diagnostics.Stopwatch.StartNew()
@@ -71,8 +72,8 @@ type Api(keys: string array, port: int) =
             if not ctx.WebSockets.IsWebSocketRequest then
                 do! Results.BadRequest().ExecuteAsync ctx 
             else
-                
-            let from = ctx.Request.Headers["X-Forwarded-For"]
+            // TODO: add to config
+            let from = ctx.Request.Headers["CF-Connecting-IP"]
             let! ws = ctx.WebSockets.AcceptWebSocketAsync()
             try
                 connections.Add ws
