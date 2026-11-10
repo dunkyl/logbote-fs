@@ -283,7 +283,7 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
             npgsql db
                 "SELECT * FROM warnings WHERE user_id = ($1) ORDER BY time"
                 [int64 user.Id]
-        let! reader = query.ExecuteReaderAsync()
+        use! reader = query.ExecuteReaderAsync()
         let! rows = read_rows reader
         return [|
             for row in rows do 
@@ -320,7 +320,7 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
         use query = 
             npgsql db "SELECT * FROM memelords WHERE guild_id = $1 AND user_id = $2"
                 [int64 guild.Id; int64 user.Id]
-        let! reader = query.ExecuteReaderAsync()
+        use! reader = query.ExecuteReaderAsync()
         match! read_rows reader with
         | [||] -> return None
         | [|row|] -> return Some (DbMemelord.from_row row)
@@ -330,7 +330,7 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
         use query = 
             npgsql db "SELECT * FROM memelords WHERE guild_id = $1"
                 [int64 guild.Id]
-        let! reader = query.ExecuteReaderAsync()
+        use! reader = query.ExecuteReaderAsync()
         let! rows = read_rows reader
         return rows >>= DbMemelord.from_row
     }
