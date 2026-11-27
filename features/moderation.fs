@@ -65,19 +65,27 @@ let release_tasks = Dictionary<(uint64 * uint64), (CancellationTokenSource * Tas
 let release_memelord (bot: LGBT) (channel: uint64) (role_id) (guild_id) (user_id) = task {
     do! bot.db_remove_memelord guild_id user_id
     match! bot.get_member_async guild_id user_id with
-    | None -> ()
+    | None ->
+        log Warn $"Failed release of {user_id} in {guild_id}: not found"
     | Some user ->
         if user.RoleIds |> Seq.contains role_id then
             do! user.RemoveRoleAsync role_id
             do! bot.send(channel, $"Released {Formats.Username user}")
+        else
+            log Warn $"During release of {user}: didn't have role"
+            try
+                do! user.RemoveRoleAsync role_id
+            with
+            | _ -> ()
+            do! bot.send(channel, $"Released {Formats.Username user}")
 }
 
-let start_release_task (bot: LGBT) channel (role_id) (guild_id) (user_id) release_at =
+let start_release_task (bot: LGBT) channel (role_id) (guild_id) (user_id) (release_at: DateTimeOffset) =
     let cancel = new CancellationTokenSource()
     release_tasks.Add(
         (guild_id, user_id),
         (cancel, task {
-            log Info $"Start memelord session:\n{(guild_id, user_id)} ending at {release_at}"
+            log Info $"Start memelord session:\n{(guild_id, user_id)} ending at {release_at.ToLocalTime()}"
             do! Task.Delay(release_at - DateTimeOffset.Now, cancel.Token)
             log Info $"End memelord session:\n{(guild_id, user_id)}"
             do! release_memelord bot channel role_id guild_id user_id
@@ -432,7 +440,7 @@ let moderation =
                 if mutual > 0 then
                     let first_nonthread =
                         ctx.guild.TextChannels
-                        |> Seq.filter (function | :? SocketThreadChannel -> true | _ -> false)
+                        |> Seq.filter (function | :? SocketThreadChannel -> false | _ -> true)
                         |> Seq.head
                     let! invite = first_nonthread.CreateInviteAsync(
                         maxAge = 24*60*6,
