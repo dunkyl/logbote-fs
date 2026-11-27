@@ -169,7 +169,9 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
                                 ()
                             ()
                         | e ->
-                            log Errr $"/{cmd_inv.CommandName} error\n{e}"
+                            let opts = cmd_inv.Data.Options |> List.ofSeq |> List.map (fun a -> a.Value.ToString())
+                            let info = cmd_inv.GuildId.Value, cmd_inv.User.Username, opts
+                            log Errr $"/{cmd_inv.CommandName} error\n{info}\n{e}"
                             let! _ = cmd_inv.FollowupAsync(
                                 "❌ Error running command. <@243147633021943818> has been notified.",
                                 ephemeral = true,
