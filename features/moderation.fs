@@ -438,16 +438,16 @@ let moderation =
 
             let! sent_invite = task {
                 if mutual > 0 then
-                    let first_nonthread =
-                        ctx.guild.TextChannels
-                        |> Seq.filter (function | :? SocketThreadChannel -> false | _ -> true)
-                        |> Seq.head
-                    let! invite = first_nonthread.CreateInviteAsync(
-                        maxAge = 24*60*6,
-                        maxUses = 1,
-                        isUnique = true
-                    )
                     try
+                        let first_nonthread =
+                            ctx.guild.TextChannels
+                            |> Seq.filter (function | :? SocketThreadChannel -> false | _ -> true)
+                            |> Seq.head
+                        let! invite = first_nonthread.CreateInviteAsync(
+                            maxAge = 24*60*6,
+                            maxUses = 1,
+                            isUnique = true
+                        )
                         let! _ = user.SendMessageAsync(
                             String.concat "\n" [
                                 $"You have been unbanned from **{ctx.guild}**"
