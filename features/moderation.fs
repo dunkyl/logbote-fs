@@ -441,8 +441,7 @@ let moderation =
                     try
                         let first_nonthread =
                             ctx.guild.TextChannels
-                            |> Seq.filter (function | :? SocketThreadChannel -> false | _ -> true)
-                            |> Seq.head
+                            |> Seq.find (function | :? SocketThreadChannel -> false | _ -> true)
                         let! invite = first_nonthread.CreateInviteAsync(
                             maxAge = 24*60*6,
                             maxUses = 1,

@@ -172,12 +172,20 @@ type LGBT(client: DiscordSocketClient, config: BotConfig, connectionString: stri
                             let opts = cmd_inv.Data.Options |> List.ofSeq |> List.map (fun a -> a.Value.ToString())
                             let info = cmd_inv.GuildId.Value, cmd_inv.User.Username, opts
                             log Errr $"/{cmd_inv.CommandName} error\n{info}\n{e}"
-                            let! _ = cmd_inv.FollowupAsync(
-                                "❌ Error running command. <@243147633021943818> has been notified.",
-                                ephemeral = true,
-                                allowedMentions = AllowedMentions.All
-                            )
-                            ()
+                            if cmd_inv.HasResponded then
+                                let! _ = cmd_inv.FollowupAsync(
+                                    "❌ Error running command. <@243147633021943818> has been notified.",
+                                    ephemeral = false,
+                                    allowedMentions = AllowedMentions.All
+                                )
+                                ()
+                            else
+                                let! _ = cmd_inv.RespondAsync(
+                                    "❌ Error running command. <@243147633021943818> has been notified.",
+                                    ephemeral = false,
+                                    allowedMentions = AllowedMentions.All
+                                )
+                                ()
                     }
                 else
                     log Errr $"Command issued without configured handler ${cmd_inv}"
