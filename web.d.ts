@@ -1,11 +1,21 @@
 // sent from websocket
-type WebsocketUnbanMsg = {
+type WebsocketMsg = {
     action: "unban",
     user: number,
     guild: {
         "id": number,
         "name": string
     },
+    reason: string
+} | {
+    action: "netban"
+    user: number,
+    guild: number,
+    reason: string
+} | {
+    action: "unnetban"
+    user: number,
+    guild: number,
     reason: string
 }
 
