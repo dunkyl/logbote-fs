@@ -62,11 +62,10 @@ let log_mailbox = new MailboxProcessor<(Tag * string)>(
             if now.Date <> last_date then
                 last_date <- now.Date
                 let line = String.replicate 60 "-"
-                let datestamp = $"%02d{now.Month}/%02d{now.Day}"
-                printfn $"%8s{datestamp} ------ {line}"
+                printfn "   %02d/%02d ------ %s" now.Month now.Day line
             let stamp =
                 // $"%02d{now.Month}/%02d{now.Day} %02d{now.Hour}:%02d{now.Minute}:%02d{now.Second}"
-                $"%02d{now.Hour}h%02d{now.Minute}:%02d{now.Second}"
+                sprintf "%02dh%02d:%02d" now.Hour now.Minute now.Second
             let stamp =
                 if stamp = last_timestamp then
                     // 12:24:06
@@ -95,8 +94,6 @@ log_mailbox.Start()
 let mutable last_log_time = DateTime.Now
 let log tag (msg: string) =
     log_mailbox.Post (tag, msg)
-
-// let log_ level msg = log level msg; Task.CompletedTask
 
 let log_nest level tag (msg: string) =
     let indent line = String.replicate level "  " + line
