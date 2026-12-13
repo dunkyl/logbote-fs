@@ -45,6 +45,8 @@ task {
     printfn $":. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .:"
 
     let features: Feature.IGuildFeature list = [
+        // TODO: enable features by config
+        // TODO: more helpful feedback for misconfiguring features
         // Features.Joinlog.joinlog
         Features.Moderation.moderation
         // Features.Messagelog.messagelog
